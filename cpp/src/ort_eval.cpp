@@ -5,7 +5,14 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#ifndef _WIN32
 #include <dlfcn.h>
+#else
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include <filesystem>
 #include <iostream>
 #include <stdexcept>
@@ -15,6 +22,7 @@ namespace draw_chess {
 namespace {
 
 void preload_nvidia_libs() {
+#ifndef _WIN32
     // Best-effort global preload of venv nvidia shared libs so CUDA/cuDNN symbols
     // resolve even if dlopen uses RTLD_LOCAL inside ORT provider bridges.
     const std::vector<std::string> base_dirs = {
@@ -47,6 +55,27 @@ void preload_nvidia_libs() {
             }
         }
     }
+#endif
+}
+
+void ensure_openvino_dll_path() {
+#ifdef _WIN32
+    const std::vector<std::filesystem::path> candidates = {
+        std::filesystem::current_path() / ".venv" / "Lib" / "site-packages" / "openvino" / "libs",
+        std::filesystem::current_path().parent_path() / ".venv" / "Lib" / "site-packages" / "openvino" / "libs",
+    };
+    for (const auto& dir : candidates) {
+        if (std::filesystem::is_directory(dir) && std::filesystem::is_regular_file(dir / "openvino.dll")) {
+            std::wstring wdir = dir.wstring();
+            SetDllDirectoryW(wdir.c_str());
+            const char* cur = std::getenv("PATH");
+            std::string dir_str = dir.string();
+            std::string new_path = cur ? (dir_str + ";" + cur) : dir_str;
+            _putenv_s("PATH", new_path.c_str());
+            break;
+        }
+    }
+#endif
 }
 
 inline void check_ort_status(const OrtApi& api, OrtStatus* status, const char* ctx) {
@@ -115,13 +144,20 @@ OrtGpuEvaluator::OrtGpuEvaluator(
     }
 
     const std::string prov = to_lower(provider);
-    if (prov != "cuda" && prov != "tensorrt") {
+    const bool is_openvino =
+        (prov == "openvino" || prov == "openvino_gpu" || prov == "gpu" ||
+         prov == "openvino_npu" || prov == "npu" || prov == "openvino_cpu");
+    if (prov != "cuda" && prov != "tensorrt" && !is_openvino) {
         std::cerr << "[draw-chess-cpp] FATAL: Unsupported provider '" << provider
-                  << "'. Refusing silent CPU fallback! Use 'cuda' or 'tensorrt'." << std::endl;
+                  << "'. Refusing silent CPU fallback! Use 'openvino_gpu', 'openvino_npu', 'cuda', or 'tensorrt'." << std::endl;
         throw std::runtime_error("Unsupported execution provider: " + provider);
     }
 
-    preload_nvidia_libs();
+    if (is_openvino) {
+        ensure_openvino_dll_path();
+    } else {
+        preload_nvidia_libs();
+    }
 
     const OrtApi& api = Ort::GetApi();
     Ort::SessionOptions opts;
@@ -129,7 +165,30 @@ OrtGpuEvaluator::OrtGpuEvaluator(
     opts.SetInterOpNumThreads(1);
     opts.SetGraphOptimizationLevel(GraphOptimizationLevel::ORT_ENABLE_ALL);
 
-    if (prov == "tensorrt") {
+    if (is_openvino) {
+        std::string ov_device = "GPU";
+        std::string ov_precision = "ACCURACY";
+        if (prov == "openvino_npu" || prov == "npu") {
+            ov_device = "NPU";
+            ov_precision = "FP16";
+        } else if (prov == "openvino_cpu") {
+            ov_device = "CPU";
+            ov_precision = "FP32";
+        }
+        std::string cache_dir = ".cache/openvino_cache";
+        std::filesystem::create_directories(cache_dir);
+        const char* keys[] = {"device_type", "precision", "cache_dir"};
+        const char* vals[] = {ov_device.c_str(), ov_precision.c_str(), cache_dir.c_str()};
+        OrtStatus* app = api.SessionOptionsAppendExecutionProvider(opts, "OpenVINO", keys, vals, 3);
+        if (app != nullptr) {
+            std::string msg = api.GetErrorMessage(app);
+            api.ReleaseStatus(app);
+            std::cerr << "[draw-chess-cpp] FATAL: OpenVINO EP unavailable (" << msg
+                      << "). Refusing silent CPU fallback!" << std::endl;
+            throw std::runtime_error("OpenVINO EP append failed: " + msg);
+        }
+        active_provider_ = "OpenVINOExecutionProvider(" + ov_device + "," + ov_precision + ")";
+    } else if (prov == "tensorrt") {
         OrtTensorRTProviderOptionsV2* trt_opts = nullptr;
         check_ort_status(api, api.CreateTensorRTProviderOptions(&trt_opts), "CreateTensorRTProviderOptions");
         std::string dev_str = std::to_string(device_id);
@@ -191,7 +250,12 @@ OrtGpuEvaluator::OrtGpuEvaluator(
         active_provider_ = "CUDAExecutionProvider";
     }
 
+#ifdef _WIN32
+    std::wstring wmodel_path = std::filesystem::path(model_path).wstring();
+    impl_->session = std::make_unique<Ort::Session>(impl_->env, wmodel_path.c_str(), opts);
+#else
     impl_->session = std::make_unique<Ort::Session>(impl_->env, model_path.c_str(), opts);
+#endif
 
     Ort::AllocatorWithDefaultOptions allocator;
     size_t n_in = impl_->session->GetInputCount();

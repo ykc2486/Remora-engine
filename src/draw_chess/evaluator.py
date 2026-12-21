@@ -1,8 +1,10 @@
-"""Evaluator protocol and CPU ONNX Runtime implementation for Lc0 networks."""
+"""Evaluator protocol and ONNX Runtime (OpenVINO / CUDA / CPU) implementation for Lc0 networks."""
 
 from __future__ import annotations
 
 import json
+import os
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, Sequence
@@ -17,6 +19,75 @@ from draw_chess.encoding import (
     encode_batch,
     move_to_policy_index,
 )
+
+_DLL_DIR_HANDLES: list[object] = []
+
+
+def _ensure_openvino_dlls_loaded() -> Path | None:
+    """Ensure OpenVINO native DLLs (openvino.dll) are discoverable on Windows."""
+    if sys.platform != "win32":
+        return None
+
+    candidates: list[Path] = []
+    try:
+        import openvino  # type: ignore[import-untyped]
+
+        candidates.append(Path(openvino.__file__).resolve().parent / "libs")
+    except Exception:
+        pass
+
+    candidates.append(
+        Path(sys.prefix) / "Lib" / "site-packages" / "openvino" / "libs"
+    )
+    repo_venv_libs = (
+        Path(__file__).resolve().parents[2]
+        / ".venv"
+        / "Lib"
+        / "site-packages"
+        / "openvino"
+        / "libs"
+    )
+    candidates.append(repo_venv_libs)
+
+    for libs_dir in candidates:
+        if libs_dir.is_dir() and (libs_dir / "openvino.dll").is_file():
+            libs_str = str(libs_dir)
+            if hasattr(os, "add_dll_directory"):
+                _DLL_DIR_HANDLES.append(os.add_dll_directory(libs_str))
+            cur_path = os.environ.get("PATH", "")
+            path_entries = cur_path.split(os.pathsep) if cur_path else []
+            if libs_str not in path_entries:
+                os.environ["PATH"] = (
+                    f"{libs_str}{os.pathsep}{cur_path}" if cur_path else libs_str
+                )
+            return libs_dir
+    return None
+
+
+def _normalize_provider(provider: str | None) -> str:
+    """Normalize provider name into canonical form."""
+    if not provider or provider.strip().lower() == "auto":
+        return "auto"
+    p = provider.strip().lower()
+    aliases = {
+        "gpu": "openvino_gpu",
+        "openvino": "openvino_gpu",
+        "openvino:gpu": "openvino_gpu",
+        "openvino_gpu": "openvino_gpu",
+        "npu": "openvino_npu",
+        "openvino:npu": "openvino_npu",
+        "openvino_npu": "openvino_npu",
+        "openvino:cpu": "openvino_cpu",
+        "openvino_cpu": "openvino_cpu",
+        "cuda": "cuda",
+        "cpu": "cpu",
+    }
+    if p not in aliases:
+        raise ValueError(
+            f"Unsupported provider {provider!r}; expected one of: "
+            "auto, openvino_gpu (gpu), openvino_npu (npu), openvino_cpu, cuda, cpu"
+        )
+    return aliases[p]
 
 
 @dataclass(frozen=True)
@@ -100,7 +171,7 @@ def legal_move_priors(
 
 
 class Lc0OnnxEvaluator:
-    """CPU-only ONNX Runtime evaluator for converted Lc0 networks."""
+    """ONNX Runtime evaluator for converted Lc0 networks (OpenVINO GPU/NPU, CUDA, or CPU)."""
 
     def __init__(
         self,
@@ -108,12 +179,15 @@ class Lc0OnnxEvaluator:
         num_threads: int = 4,
         input_format: InputFormat | None = None,
         meta_path: str | Path | None = None,
+        provider: str = "auto",
+        batch_size: int = 16,
     ) -> None:
         self.model_path = Path(model_path)
         if not self.model_path.is_file():
             raise FileNotFoundError(f"ONNX model not found: {self.model_path}")
 
         self.num_threads = max(1, int(num_threads))
+        self.batch_size = max(1, int(batch_size))
         meta = self._load_meta(meta_path)
 
         if input_format is not None:
@@ -128,15 +202,67 @@ class Lc0OnnxEvaluator:
         sess_opts.inter_op_num_threads = 1
         sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
 
-        providers = ["CPUExecutionProvider"]
+        requested = _normalize_provider(provider)
         avail = ort.get_available_providers()
-        if "CUDAExecutionProvider" in avail:
+
+        if requested == "auto":
+            if sys.platform == "win32" and "OpenVINOExecutionProvider" in avail:
+                requested = "openvino_gpu"
+            elif "CUDAExecutionProvider" in avail:
+                requested = "cuda"
+            else:
+                requested = "cpu"
+
+        self.provider = requested
+        require_openvino = False
+        providers: list[str | tuple[str, dict[str, str]]]
+
+        if requested in ("openvino_gpu", "openvino_npu", "openvino_cpu"):
+            if "OpenVINOExecutionProvider" not in avail:
+                raise RuntimeError(
+                    f"Requested provider '{requested}', but OpenVINOExecutionProvider "
+                    f"is not available (available={avail}). Refusing silent CPU fallback."
+                )
+            _ensure_openvino_dlls_loaded()
+            ov_device = {
+                "openvino_gpu": "GPU",
+                "openvino_npu": "NPU",
+                "openvino_cpu": "CPU",
+            }[requested]
+            ov_precision = {
+                "GPU": "ACCURACY",
+                "NPU": "FP16",
+                "CPU": "FP32",
+            }[ov_device]
+            ov_cache_dir = (
+                Path(__file__).resolve().parents[2] / ".cache" / "openvino_cache"
+            )
+            ov_cache_dir.mkdir(parents=True, exist_ok=True)
+            providers = [
+                (
+                    "OpenVINOExecutionProvider",
+                    {
+                        "device_type": ov_device,
+                        "precision": ov_precision,
+                        "cache_dir": str(ov_cache_dir),
+                    },
+                )
+            ]
+            require_openvino = True
+        elif requested == "cuda":
+            if "CUDAExecutionProvider" not in avail:
+                raise RuntimeError(
+                    f"Requested provider 'cuda', but CUDAExecutionProvider "
+                    f"is not available (available={avail})."
+                )
             if hasattr(ort, "preload_dlls"):
                 try:
                     ort.preload_dlls()
                 except Exception:
                     pass
             providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
+        else:
+            providers = ["CPUExecutionProvider"]
 
         self.session = ort.InferenceSession(
             str(self.model_path),
@@ -144,6 +270,12 @@ class Lc0OnnxEvaluator:
             providers=providers,
         )
         self.active_providers: list[str] = self.session.get_providers()
+
+        if require_openvino and "OpenVINOExecutionProvider" not in self.active_providers:
+            raise RuntimeError(
+                f"OpenVINOExecutionProvider failed to initialize for '{requested}' "
+                f"(active_providers={self.active_providers}). Refusing silent CPU fallback."
+            )
 
         inputs = self.session.get_inputs()
         if not inputs:
@@ -230,40 +362,43 @@ class Lc0OnnxEvaluator:
         return self.evaluate_batch([board])[0]
 
     def evaluate_batch(self, boards: Sequence[chess.Board]) -> list[EvalResult]:
-        """Evaluate a batch of chess positions on CPU."""
+        """Evaluate a batch of chess positions, chunking by `self.batch_size`."""
         if not boards:
             return []
 
-        batch_x, transforms = encode_batch(boards, input_format=self.input_format)
-        wdl_raw, pol_raw = self.session.run(
-            [self.wdl_output_name, self.policy_output_name],
-            {self.input_name: batch_x},
-        )
-
-        wdl_arr = np.asarray(wdl_raw, dtype=np.float32)
-        if not self.wdl_is_probs:
-            wdl_arr = _softmax_2d(wdl_arr)
-
-        pol_arr = np.asarray(pol_raw, dtype=np.float32)
-
         results: list[EvalResult] = []
-        for i, board in enumerate(boards):
-            p_win, p_draw, p_loss = _normalize_wdl(
-                wdl_arr[i, 0], wdl_arr[i, 1], wdl_arr[i, 2]
+        chunk_size = self.batch_size
+        for start in range(0, len(boards), chunk_size):
+            chunk = boards[start : start + chunk_size]
+            batch_x, transforms = encode_batch(chunk, input_format=self.input_format)
+            wdl_raw, pol_raw = self.session.run(
+                [self.wdl_output_name, self.policy_output_name],
+                {self.input_name: batch_x},
             )
-            # Lc0 WDL is [P(stm_win), P(draw), P(stm_loss)]; convert to White perspective.
-            if board.turn == chess.WHITE:
-                wdl_white = (p_win, p_draw, p_loss)
-            else:
-                wdl_white = (p_loss, p_draw, p_win)
 
-            results.append(
-                EvalResult(
-                    wdl_white=wdl_white,
-                    policy_logits=np.array(pol_arr[i], dtype=np.float32, copy=True),
-                    transform=transforms[i],
+            wdl_arr = np.asarray(wdl_raw, dtype=np.float32)
+            if not self.wdl_is_probs:
+                wdl_arr = _softmax_2d(wdl_arr)
+
+            pol_arr = np.asarray(pol_raw, dtype=np.float32)
+
+            for i, board in enumerate(chunk):
+                p_win, p_draw, p_loss = _normalize_wdl(
+                    wdl_arr[i, 0], wdl_arr[i, 1], wdl_arr[i, 2]
                 )
-            )
+                # Lc0 WDL is [P(stm_win), P(draw), P(stm_loss)]; convert to White perspective.
+                if board.turn == chess.WHITE:
+                    wdl_white = (p_win, p_draw, p_loss)
+                else:
+                    wdl_white = (p_loss, p_draw, p_win)
+
+                results.append(
+                    EvalResult(
+                        wdl_white=wdl_white,
+                        policy_logits=np.array(pol_arr[i], dtype=np.float32, copy=True),
+                        transform=transforms[i],
+                    )
+                )
         return results
 
     def legal_move_priors(

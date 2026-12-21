@@ -130,7 +130,7 @@ public:
                 send("id name DrawChess-CPP");
                 send("id author Draw-Chess Contributors");
                 send("option name ModelPath type string default " + model_path_);
-                send("option name Provider type combo default " + provider_ + " var cuda var tensorrt");
+                send("option name Provider type combo default " + provider_ + " var openvino_gpu var openvino_npu var cuda var tensorrt");
                 send("option name BatchSize type spin default " + std::to_string(cfg_.batch_size) + " min 1 max 128");
                 send("option name Threads type spin default " + std::to_string(threads_) + " min 1 max 64");
                 send(std::string("option name StrictDrawMode type check default ") + (cfg_.strict_draw_mode ? "true" : "false"));
@@ -174,7 +174,11 @@ private:
     Board board_;
     SearchConfig cfg_;
     std::string model_path_ = "models/t1-256x10-distilled-swa-2432500.fp16.onnx";
+#ifdef _WIN32
+    std::string provider_ = "openvino_gpu";
+#else
     std::string provider_ = "cuda";
+#endif
     int threads_ = 4;
 
     std::unique_ptr<OrtGpuEvaluator> eval_;

@@ -9,9 +9,11 @@ description = "CPU-only relentless draw-seeking and strict draw-forcing chess en
 requires-python = ">=3.11,<3.13"
 dependencies = [
     "python-chess>=1.999",
-    "numpy>=1.26",
+    "numpy>=1.26,<2.5",
     "onnxruntime-gpu[cuda,cudnn]>=1.18; sys_platform == 'linux'",
-    "onnxruntime>=1.18; sys_platform != 'linux'",
+    "onnxruntime-openvino==1.24.1; sys_platform == 'win32'",
+    "openvino==2025.4.1; sys_platform == 'win32'",
+    "onnxruntime>=1.18; sys_platform != 'linux' and sys_platform != 'win32'",
     "tqdm>=4.66",
 ]
 

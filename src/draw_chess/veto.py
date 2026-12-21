@@ -29,6 +29,8 @@ def find_stockfish_binary(explicit_path: str | Path | None = None) -> Path | Non
 
     # Common cached location created by scripts/benchmark.py
     cache_candidates = [
+        Path(".cache/tools/stockfish/extracted/stockfish/stockfish-windows-x86-64-universal.exe"),
+        Path(".cache/tools/stockfish/extracted/stockfish/stockfish-windows-x86-64-avx2.exe"),
         Path(".cache/tools/stockfish/extracted/stockfish/stockfish-linux-x86-64-universal"),
         Path("/home/ykc2486/draw-chess/.cache/tools/stockfish/extracted/stockfish/stockfish-linux-x86-64-universal"),
     ]

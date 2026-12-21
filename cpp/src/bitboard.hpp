@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -79,17 +80,17 @@ struct Move {
 constexpr Move NULL_MOVE{0};
 
 constexpr int pop_lsb(Bitboard& b) {
-    int sq = __builtin_ctzll(b);
+    int sq = std::countr_zero(b);
     b &= b - 1;
     return sq;
 }
 
 constexpr int popcount(Bitboard b) {
-    return __builtin_popcountll(b);
+    return std::popcount(b);
 }
 
 constexpr int lsb(Bitboard b) {
-    return __builtin_ctzll(b);
+    return std::countr_zero(b);
 }
 
 struct StateSnapshot {

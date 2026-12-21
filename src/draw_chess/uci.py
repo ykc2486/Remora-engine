@@ -73,8 +73,8 @@ class UCISession:
 
         self.backend: str = "python"  # "python" (default for tests) or "cpp"
         self.cpp_engine_path: str = "cpp/build/draw-chess-cpp"
-        self.provider: str = "cuda"
-        self.batch_size: int = 32
+        self.provider: str = "openvino_gpu" if sys.platform == "win32" else "cuda"
+        self.batch_size: int = 16 if sys.platform == "win32" else 32
         self.telemetry_log_path: str = ""
         self.ponder_enabled: bool = False
         self._cpp_bridge: CppUCIBridge | None = None
@@ -83,6 +83,8 @@ class UCISession:
         self._evaluator: Lc0OnnxEvaluator | None = None
         self._loaded_model_path: str | None = None
         self._loaded_threads: int | None = None
+        self._loaded_provider: str | None = None
+        self._loaded_batch_size: int | None = None
         self._engine: SearchEngine | None = None
         self._engine_algorithm: str | None = None
 
@@ -114,22 +116,32 @@ class UCISession:
             self._evaluator is None
             or self._loaded_model_path != self.model_path
             or self._loaded_threads != self.threads
+            or self._loaded_provider != self.provider
+            or self._loaded_batch_size != self.batch_size
         )
         if needs_reload:
             logger.info(
-                "Loading Lc0OnnxEvaluator model=%s threads=%d",
+                "Loading Lc0OnnxEvaluator model=%s threads=%d provider=%s batch_size=%d",
                 self.model_path,
                 self.threads,
+                self.provider,
+                self.batch_size,
             )
             self._evaluator = Lc0OnnxEvaluator(
-                Path(self.model_path), num_threads=self.threads
+                Path(self.model_path),
+                num_threads=self.threads,
+                provider=self.provider,
+                batch_size=self.batch_size,
             )
             logger.info(
-                "Loaded Lc0OnnxEvaluator active_providers=%s",
+                "Loaded Lc0OnnxEvaluator provider=%s active_providers=%s",
+                getattr(self._evaluator, "provider", self.provider),
                 getattr(self._evaluator, "active_providers", ["unknown"]),
             )
             self._loaded_model_path = self.model_path
             self._loaded_threads = self.threads
+            self._loaded_provider = self.provider
+            self._loaded_batch_size = self.batch_size
             self._engine = None
             self._engine_algorithm = None
         assert self._evaluator is not None
@@ -209,7 +221,8 @@ class UCISession:
             f"option name CppEnginePath type string default {self.cpp_engine_path}"
         )
         self._send(
-            f"option name Provider type combo default {self.provider} var cuda var tensorrt"
+            f"option name Provider type combo default {self.provider} "
+            "var openvino_gpu var openvino_npu var openvino_cpu var cuda var tensorrt var cpu"
         )
         self._send(
             f"option name BatchSize type spin default {self.batch_size} min 1 max 128"
@@ -316,8 +329,19 @@ class UCISession:
                     self.cpp_engine_path = opt_val
             elif opt_name == "provider":
                 pval = opt_val.lower()
-                if pval in ("cuda", "tensorrt"):
-                    self.provider = pval
+                alias_map = {
+                    "gpu": "openvino_gpu",
+                    "npu": "openvino_npu",
+                    "openvino": "openvino_gpu",
+                    "openvino_gpu": "openvino_gpu",
+                    "openvino_npu": "openvino_npu",
+                    "openvino_cpu": "openvino_cpu",
+                    "cuda": "cuda",
+                    "tensorrt": "tensorrt",
+                    "cpu": "cpu",
+                }
+                if pval in alias_map:
+                    self.provider = alias_map[pval]
                 else:
                     logger.warning("Unknown Provider value: %s", opt_val)
             elif opt_name == "batchsize":
@@ -455,6 +479,7 @@ class UCISession:
                 max_depth=max_depth,
                 max_nodes=max_nodes,
                 movetime_ms=movetime_ms,
+                mcts_batch_size=self.batch_size,
             ),
             time_decision,
             is_ponder,
