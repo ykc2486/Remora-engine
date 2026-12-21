@@ -235,7 +235,7 @@ class UCISession:
         self._send("uciok")
 
     def _ensure_cpp_bridge(self) -> CppUCIBridge:
-        if self._cpp_bridge is None or str(self._cpp_bridge.binary_path) != self.cpp_engine_path:
+        if self._cpp_bridge is None or self._cpp_bridge.binary_path != Path(self.cpp_engine_path):
             if self._cpp_bridge is not None:
                 self._cpp_bridge.close()
             self._cpp_bridge = CppUCIBridge(self.cpp_engine_path)
