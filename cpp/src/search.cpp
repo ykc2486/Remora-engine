@@ -504,6 +504,74 @@ SearchResult BatchedStrictDrawSearcher::search(
             }
             eval_batch_boards(miss_boards, miss_keys, local_evals);
 
+            // Grandchild pre-batching (depth == 2 or 3): gather all uncached grandchildren
+            // across all direct candidates so the GPU receives full batches (16-32) instead of 1-4.
+            if (depth == 2 || depth == 3) {
+                std::vector<Board> gc_boards;
+                std::vector<uint64_t> gc_keys;
+                gc_boards.reserve(static_cast<size_t>(bs) * 2);
+                gc_keys.reserve(static_cast<size_t>(bs) * 2);
+                const bool child_is_our = !is_our_turn;
+                const int g_top_k = child_is_our ? config_.policy_top_k_our : config_.policy_top_k_opp;
+                std::vector<Move> g_moves;
+
+                for (Move mv : cand_moves) {
+                    board.push(mv);
+                    std::array<float, 3> term{};
+                    if (!terminal_eval(board, term)) {
+                        bool c_skip_tt = board.is_repetition(2) || board.halfmove_clock() >= 90;
+                        bool c_tt_hit = false;
+                        Move g_tt_mv = NULL_MOVE;
+                        if (!c_skip_tt) {
+                            auto it = tt_.find(board.tt_key());
+                            if (it != tt_.end()) {
+                                g_tt_mv = it->second.best_move;
+                                if (it->second.depth >= depth - 1) c_tt_hit = true;
+                            }
+                        }
+                        if (!c_tt_hit) {
+                            auto cit = eval_cache_.find(eval_cache_key(board));
+                            if (cit != eval_cache_.end()) {
+                                select_moves(board, cit->second, g_top_k, g_tt_mv, false, g_moves);
+                                for (Move gmv : g_moves) {
+                                    board.push(gmv);
+                                    std::array<float, 3> gterm{};
+                                    bool skip_g = terminal_eval(board, gterm);
+                                    if (!skip_g && depth == 2 && child_is_our && has_opponent_mate_in_1(board)) {
+                                        skip_g = true;
+                                    }
+                                    if (!skip_g) {
+                                        bool g_skip_tt = board.is_repetition(2) || board.halfmove_clock() >= 90;
+                                        if (!g_skip_tt) {
+                                            auto git = tt_.find(board.tt_key());
+                                            if (git != tt_.end() && git->second.depth >= depth - 2) {
+                                                skip_g = true;
+                                            }
+                                        }
+                                    }
+                                    if (!skip_g) {
+                                        uint64_t gck = eval_cache_key(board);
+                                        if (eval_cache_.find(gck) == eval_cache_.end()) {
+                                            bool dup = false;
+                                            for (uint64_t qk : gc_keys) {
+                                                if (qk == gck) { dup = true; break; }
+                                            }
+                                            if (!dup) {
+                                                gc_boards.push_back(board);
+                                                gc_keys.push_back(gck);
+                                            }
+                                        }
+                                    }
+                                    board.pop();
+                                }
+                            }
+                        }
+                    }
+                    board.pop();
+                }
+                eval_batch_boards(gc_boards, gc_keys, local_evals);
+            }
+
             for (Move mv : cand_moves) {
                 board.push(mv);
                 std::array<float, 3> term{};
