@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "draw-chess"
+version = "0.1.0"
+description = "CPU-only relentless draw-seeking and strict draw-forcing chess engine using ONNX Runtime and Lc0 networks"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "python-chess>=1.999",
+    "numpy>=1.26",
+    "onnxruntime-gpu[cuda,cudnn]>=1.18; sys_platform == 'linux'",
+    "onnxruntime>=1.18; sys_platform != 'linux'",
+    "tqdm>=4.66",
+]
+
+[project.optional-dependencies]
+lczerolens = ["lczerolens"]
+maia = [
+    "maia2; python_version < '3.13'",
+    "torch; python_version < '3.13'",
+]
+
+[project.scripts]
+draw-chess-uci = "draw_chess.uci:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "onnx>=1.16",
+    "protobuf>=4.25",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/draw_chess"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

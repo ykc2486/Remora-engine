@@ -1,0 +1,29 @@
+# Model weights & metadata
+*.pb.gz
+*.onnx
+*.onnx.data
+*.meta.json
+models/
+
+# Tools, caches, virtual environments, outputs
+.cache/
+tools/
+.venv/
+runs/
+lichess_bot_auto_logs/
+maia2_models/
+# Secrets & local configs
+.env
+.env.*
+deploy/lichess-bot/config.yml
+
+# Python artifacts
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+dist/
+build/
+cpp/build/
+.pytest_cache/
