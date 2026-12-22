@@ -407,7 +407,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
                 }
                 if (late_depth <= 4 && history < -6000 * depth) continue;
                 if (!pos.see_ge(m, -18 * late_depth * late_depth)) continue;
-            } else if (!pos.see_ge(m, -90 * depth)) {
+            } else if (!pos.see_ge(m, -90 * depth - history / 32)) {
                 continue;
             }
         }
