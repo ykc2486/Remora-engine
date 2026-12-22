@@ -314,6 +314,15 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
         frame(ply - 2).static_eval != NO_SCORE ? frame(ply - 2).static_eval : frame(ply - 4).static_eval;
     const bool improving = !in_check && (previous_eval == NO_SCORE || here.static_eval > previous_eval);
 
+    // How the evaluation changed already tells whether the opponent's last quiet move was any good.
+    const Frame& before = frame(ply - 1);
+    if (!excluded && !in_check && before.move && before.static_eval != NO_SCORE &&
+        !is_noisy(before.pos, before.move)) {
+        const int gain = std::clamp(-4 * (before.static_eval + here.static_eval), -1500, 1500) + 30;
+        const int danger = Histories::danger(before.attacked, before.move);
+        reinforce(histories_->quiet[~us][danger][before.move.from_to()], gain);
+    }
+
     if (!pv_node && !in_check && !excluded) {
         // Razoring: far behind, so only a capture can help.
         if (depth <= 3 && eval + 250 + 200 * depth * depth <= alpha) {
@@ -329,7 +338,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
         // Null move: if even passing holds beta, a real move will too. Not in zugzwang, which is common
         // with a single piece left; when the stakes are high, a normal search checks the result.
         if (eval >= beta && here.static_eval >= beta + 120 - 20 * depth && !is_mate_score(beta) &&
-            frame(ply - 1).move && ply >= null_move_ban_ &&
+            before.move && ply >= null_move_ban_ &&
             more_than_one(pos.pieces(us) & ~pos.pieces(PAWN, KING))) {
             const int reduced = depth - (4 + depth / 3 + std::min((eval - beta) / 200, 3));
             enter(ply, Move());
@@ -372,7 +381,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
     // Without a hash move the ordering is poor; a shallower search finds one for next time.
     if (depth >= 4 && !hash_move && !excluded && (pv_node || cut_node)) --depth;
 
-    const Bitboard attacked = attacked_squares(pos, ~us);
+    const Bitboard attacked = here.attacked = attacked_squares(pos, ~us);
     const MovePicker::Hints hints{{frame(ply - 1).replies, frame(ply - 2).replies, frame(ply - 4).replies},
                                   attacked};
     MovePicker picker(pos, *histories_, hash_move, &hints);
@@ -565,6 +574,7 @@ std::vector<RootLine> Searcher::search(const Limits& limits, const Callback& on_
     for (int ply = -PAST; ply < 0; ++ply) frame(ply).replies = &histories_->continuation[Histories::NO_MOVE];
     Frame& root = frame(0);
     root.pos = root_;
+    root.attacked = attacked_squares(root_, ~root_.side_to_move());
     root.static_eval = root_.in_check() ? NO_SCORE : corrected(root_, root_eval);
     root.reversible = std::min(root_.rule50(), int(game_length_));
     keys_.resize(game_length_ + MAX_PLY + 1);
