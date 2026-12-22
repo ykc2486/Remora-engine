@@ -4,10 +4,13 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include "eval.h"
+#include "history.h"
 #include "movegen.h"
+#include "tt.h"
 
 namespace remora {
 
@@ -54,31 +57,53 @@ class Searcher {
     int64_t elapsed_ms() const;
 
    private:
-    struct Entry {
-        uint32_t check = 0;
-        uint16_t move = 0;
-        int16_t score = 0;
-        int8_t depth = -1;
-        uint8_t bound = 0;
+    // One ply of the current search path.
+    struct Frame {
+        Position pos;
+        Move move;      // being searched from `pos`; none for a null move
+        Move excluded;  // left out while testing whether the hash move is the only good one
+        Move killer;    // quiet move that refuted a sibling
+        int static_eval = NO_SCORE;
+        int reversible = 0;          // how many plies back a repetition can lie
+        PieceTo* replies = nullptr;  // continuation history of `move`
     };
+    struct Line {
+        int size = 0;
+        Move moves[MAX_PLY];
+    };
+    bool aspire(int depth, size_t first, size_t last);
+    int search_root(int alpha, int beta, int depth, size_t first, size_t last);
+    int search_node(int alpha, int beta, int depth, int ply, bool cut_node);
+    int quiescence(int alpha, int beta, int ply);
 
-    int negamax(const Position& pos, int alpha, int beta, int depth, int ply, std::vector<Move>* pv);
-    int quiescence(const Position& pos, int alpha, int beta, int ply);
+    void enter(int ply, Move m);  // makes `m`, or a null move, giving frame(ply + 1)
+    void leave() { evaluator_.pop(); }
     bool out_of_budget();
-    bool is_draw(const Position& pos) const;
-    Position enter(const Position& pos, Move m);
-    void leave();
+    bool is_draw(int ply) const;
+    bool can_repeat(int ply) const;
+    int corrected(const Position& pos, int eval) const;
+    void reward_quiet(int ply, Bitboard attacked, Move m, int bonus);
+    void extend_line(int ply, Move m);
+
+    static constexpr int PAST = 4;  // blank frames before the root, so ply - 4 always exists
+    Frame& frame(int ply) { return frames_[size_t(ply + PAST)]; }
+    const Frame& frame(int ply) const { return frames_[size_t(ply + PAST)]; }
 
     Evaluator evaluator_;
-    std::vector<Entry> table_;
+    HashTable table_;
+    std::unique_ptr<Histories> histories_ = std::make_unique<Histories>();
+    std::vector<Frame> frames_ = std::vector<Frame>(PAST + MAX_PLY + 1);
+    std::vector<Line> lines_ = std::vector<Line>(MAX_PLY + 1);  // best line from each ply
+    std::vector<RootLine> root_lines_;  // latest reliable result for each root move, best first
     Position root_;
-    std::vector<Key> keys_;  // game history plus the current search path
-    std::vector<Move> excluded_;
+    std::vector<Key> keys_;  // game history, then the current search path
+    size_t game_length_ = 0;
     Limits limits_;
     std::atomic<bool> stop_{false};
     bool aborted_ = false;
     uint64_t nodes_ = 0;
     int seldepth_ = 0;
+    int null_move_ban_ = 0;  // no null moves before this ply, while verifying one
     std::chrono::steady_clock::time_point start_;
 };
 

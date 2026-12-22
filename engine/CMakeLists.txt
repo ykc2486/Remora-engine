@@ -29,6 +29,8 @@ else()
     endif()
 endif()
 
+target_sources(remora_core PRIVATE src/movepick.cpp)
+
 add_executable(remora src/uci.cpp)
 target_link_libraries(remora PRIVATE remora_core)
 

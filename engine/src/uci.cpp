@@ -232,7 +232,7 @@ class Session {
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "bench") {
-        bench(argc > 2 ? std::max(1, std::atoi(argv[2])) : 6);
+        bench(argc > 2 ? std::max(1, std::atoi(argv[2])) : 12);
         return 0;
     }
     Session session;

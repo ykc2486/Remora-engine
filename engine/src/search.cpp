@@ -1,45 +1,102 @@
-// Bootstrap search: iterative deepening alpha-beta with a hash table and quiescence.
+// Iterative deepening principal variation search.
 #include "search.h"
 
 #include <algorithm>
+#include <cmath>
+
+#include "movepick.h"
 
 namespace remora {
 
 namespace {
 
-enum Bound : uint8_t { NO_BOUND, UPPER, LOWER, EXACT };
+constexpr int VICTIM_VALUE[7] = {100, 320, 330, 500, 950, 0, 0};
 
 int to_table(int score, int ply) {
     return score >= MATE_IN_MAX ? score + ply : score <= -MATE_IN_MAX ? score - ply : score;
 }
-int from_table(int score, int ply) {
-    return score >= MATE_IN_MAX ? score - ply : score <= -MATE_IN_MAX ? score + ply : score;
+
+// The stored score as seen from `ply`, or NO_SCORE if there is none to rely on.
+int from_table(const HashEntry& entry, int ply, int rule50) {
+    if (entry.bound() == NO_BOUND) return NO_SCORE;
+    if (!is_mate_score(entry.score)) return entry.score;
+    if (MATE - std::abs(entry.score) > 100 - rule50) return NO_SCORE;  // the fifty-move rule may come first
+    return entry.score > 0 ? entry.score - ply : entry.score + ply;
 }
 
-void order(const Position& pos, MoveList& list, uint16_t first) {
-    const auto rank = [&](Move m) {
-        if (m.raw() == first) return 1 << 20;
-        if (!pos.is_capture(m)) return m.promotion() == QUEEN ? 1000 : 0;
-        return 100 + 10 * pos.captured_type(m) - type_of(pos.piece_on(m.from()));
+// Does a score with this bound settle the question "below beta, or not"?
+bool settles(Bound bound, int score, int beta) { return bound & (score >= beta ? LOWER : UPPER); }
+
+// Late move reductions in 1/1024 plies.
+struct Reductions {
+    int table[2][64][64] = {};  // quiet, depth, move number
+    Reductions() {
+        for (int depth = 1; depth < 64; ++depth)
+            for (int count = 1; count < 64; ++count) {
+                const double product = std::log(depth) * std::log(count);
+                table[0][depth][count] = int(1024 * (0.2 + product / 3.4));
+                table[1][depth][count] = int(1024 * (0.8 + product / 2.3));
+            }
+    }
+};
+const Reductions REDUCTIONS;
+
+int reduction(bool quiet, int depth, int count) {
+    return REDUCTIONS.table[quiet][std::min(depth, 63)][std::min(count, 63)];
+}
+
+// Moves of kings and pieces, found by the way they change the key: spots repetitions one ply early.
+struct ReversibleMoves {
+    struct Slot {
+        Key key = 0;
+        uint8_t a = 0, b = 0;
     };
-    std::stable_sort(list.moves, list.moves + list.size,
-                     [&](Move a, Move b) { return rank(a) > rank(b); });
+    static constexpr size_t SIZE = 16384;  // for 3668 moves
+    Slot slots[SIZE];
+
+    ReversibleMoves() {
+        for (Color c : {WHITE, BLACK})
+            for (PieceType pt : {KNIGHT, BISHOP, ROOK, QUEEN, KING})
+                for (Square a = 0; a < 64; ++a) {
+                    Bitboard higher = attacks(pt, a, 0) & ~(bb(a) | (bb(a) - 1));
+                    while (higher) {
+                        const Square b = pop_lsb(higher);
+                        const Key key = Position::move_key(make_piece(c, pt), a, b);
+                        size_t i = key % SIZE;
+                        while (slots[i].key) i = (i + 1) % SIZE;
+                        slots[i] = {key, uint8_t(a), uint8_t(b)};
+                    }
+                }
+    }
+
+    const Slot* find(Key key) const {
+        for (size_t i = key % SIZE; slots[i].key; i = (i + 1) % SIZE)
+            if (slots[i].key == key) return &slots[i];
+        return nullptr;
+    }
+};
+
+const ReversibleMoves& reversible_moves() {
+    static const ReversibleMoves moves;  // built on first use, when the attack tables exist
+    return moves;
 }
 
 }  // namespace
 
 Searcher::Searcher(size_t hash_mb) : root_(Position::startpos()) { set_hash(hash_mb); }
 
-void Searcher::set_hash(size_t mb) {
-    table_.assign(std::max<size_t>(1, mb * 1024 * 1024 / sizeof(Entry)), Entry{});
-    table_.shrink_to_fit();
-}
+void Searcher::set_hash(size_t mb) { table_.resize(mb); }
 
-void Searcher::new_game() { std::fill(table_.begin(), table_.end(), Entry{}); }
+void Searcher::new_game() {
+    table_.clear();
+    histories_->clear();
+    for (Frame& f : frames_) f.killer = Move();
+}
 
 void Searcher::set_position(const Position& root, std::vector<Key> history) {
     root_ = root;
     keys_ = std::move(history);
+    game_length_ = keys_.size();
 }
 
 int64_t Searcher::elapsed_ms() const {
@@ -56,114 +113,412 @@ bool Searcher::out_of_budget() {
     return aborted_;
 }
 
-bool Searcher::is_draw(const Position& pos) const {
-    if (pos.rule50() >= 100 || pos.insufficient_material()) return true;
-    const size_t reach = std::min<size_t>(size_t(pos.rule50()), keys_.size());
-    for (size_t back = 4; back <= reach; back += 2)
-        if (keys_[keys_.size() - back] == pos.key()) return true;
+bool Searcher::is_draw(int ply) const {
+    const Frame& here = frame(ply);
+    if (here.pos.insufficient_material()) return true;
+    if (here.pos.rule50() >= 100) {
+        if (!here.pos.in_check()) return true;
+        MoveList replies;
+        generate(here.pos, ALL, replies);
+        if (replies.size) return true;  // else mate came first
+    }
+    // One repetition within the search is enough: what was repeated once can be repeated again.
+    // Positions from before the root must have occurred twice, as the opponent may now choose better.
+    const Key* const key = &keys_[game_length_ + size_t(ply)];
+    int seen = 0;
+    for (int back = 4; back <= here.reversible; back += 2)
+        if (key[-back] == *key && (back <= ply || ++seen == 2)) return true;
     return false;
 }
 
-Position Searcher::enter(const Position& pos, Move m) {
-    evaluator_.push(pos, m);
-    keys_.push_back(pos.key());
+// Can the side to move repeat an earlier position and so claim a draw?
+bool Searcher::can_repeat(int ply) const {
+    const Frame& here = frame(ply);
+    const Key* const key = &keys_[game_length_ + size_t(ply)];
+    for (int back = 3; back <= here.reversible; back += 2) {
+        const auto* const slot = reversible_moves().find(*key ^ key[-back]);
+        if (!slot) continue;
+        const bool from_a = here.pos.piece_on(slot->a) != NO_PIECE;
+        if (!here.pos.is_legal(from_a ? Move(slot->a, slot->b) : Move(slot->b, slot->a))) continue;
+        if (back <= ply) return true;
+        for (int older = back + 4; older <= here.reversible; older += 2)
+            if (key[-older] == key[-back]) return true;  // before the root: must have occurred twice
+    }
+    return false;
+}
+
+int Searcher::corrected(const Position& pos, int eval) const {
+    // Fade towards a draw as the fifty-move rule approaches.
+    eval = eval * (200 - std::min(pos.rule50(), 100)) / 200 + histories_->correction(pos);
+    return std::clamp(eval, -MAX_EVAL, MAX_EVAL);
+}
+
+void Searcher::enter(int ply, Move m) {
+    Frame& here = frame(ply);
+    Frame& next = frame(ply + 1);
     ++nodes_;
-    Position next = pos;
-    next.make_move(m);
-    return next;
+    here.move = m;
+    next.pos = here.pos;
+    if (m) {
+        evaluator_.push(here.pos, m);
+        here.replies = &histories_->continuation[Histories::row(here.pos.piece_on(m.from()), m.to())];
+        next.pos.make_move(m);
+        next.reversible = next.pos.rule50() ? here.reversible + 1 : 0;
+    } else {
+        evaluator_.push_null();
+        here.replies = &histories_->continuation[Histories::NO_MOVE];
+        next.pos.make_null_move();
+        next.reversible = 0;
+    }
+    keys_[game_length_ + size_t(ply + 1)] = next.pos.key();
+    table_.prefetch(next.pos.key());
 }
 
-void Searcher::leave() {
-    keys_.pop_back();
-    evaluator_.pop();
+void Searcher::reward_quiet(int ply, Bitboard attacked, Move m, int bonus) {
+    const Position& pos = frame(ply).pos;
+    const Piece piece = pos.piece_on(m.from());
+    reinforce(histories_->quiet[pos.side_to_move()][Histories::danger(attacked, m)][m.from_to()], bonus);
+    for (int back : {1, 2, 4})
+        if (frame(ply - back).move) reinforce((*frame(ply - back).replies)[piece][m.to()], bonus);
 }
 
-int Searcher::quiescence(const Position& pos, int alpha, int beta, int ply) {
+void Searcher::extend_line(int ply, Move m) {
+    Line& line = lines_[size_t(ply)];
+    const Line& rest = lines_[size_t(ply + 1)];
+    line.moves[0] = m;
+    std::copy_n(rest.moves, rest.size, line.moves + 1);
+    line.size = rest.size + 1;
+}
+
+int Searcher::quiescence(int alpha, int beta, int ply) {
     if (out_of_budget()) return 0;
+    const Position& pos = frame(ply).pos;
+    const bool pv_node = beta - alpha > 1, in_check = pos.in_check();
+    if (pv_node) lines_[size_t(ply)].size = 0;
     seldepth_ = std::max(seldepth_, ply);
-    if (is_draw(pos)) return DRAW;
-    int best = -MATE + ply;
-    if (!pos.in_check() || ply >= MAX_PLY - 1) {
-        best = evaluator_.evaluate(pos);
-        if (best >= beta || ply >= MAX_PLY - 1) return best;
-        alpha = std::max(alpha, best);
-    }
-    MoveList list;
-    generate(pos, pos.in_check() ? ALL : NOISY, list);
-    order(pos, list, 0);
-    for (Move m : list) {
-        if (!pos.in_check() && !pos.see_ge(m, 0)) continue;
-        const Position next = enter(pos, m);
-        const int score = -quiescence(next, -beta, -alpha, ply + 1);
-        leave();
-        if (aborted_) return 0;
-        best = std::max(best, score);
-        alpha = std::max(alpha, score);
-        if (alpha >= beta) break;
-    }
-    return best;
-}
 
-int Searcher::negamax(const Position& pos, int alpha, int beta, int depth, int ply, std::vector<Move>* pv) {
-    const bool root = ply == 0;
-    if (pos.in_check()) ++depth;
-    if (depth <= 0 || ply >= MAX_PLY - 1) return quiescence(pos, alpha, beta, ply);
-    if (!root && (out_of_budget() || is_draw(pos))) {
-        MoveList replies;
-        if (!aborted_ && pos.in_check()) generate(pos, ALL, replies);
-        return !aborted_ && pos.in_check() && !replies.size ? -MATE + ply : DRAW;
+    if (is_draw(ply)) return DRAW;
+    if (ply >= MAX_PLY - 1) return in_check ? DRAW : corrected(pos, evaluator_.evaluate(pos));
+    if (alpha < DRAW && can_repeat(ply)) {
+        alpha = DRAW;
+        if (alpha >= beta) return alpha;
     }
 
-    Entry& entry = table_[pos.key() % table_.size()];
-    const uint32_t check = uint32_t(pos.key() >> 32);
-    const uint16_t hash_move = entry.check == check ? entry.move : 0;
-    if (!root && !pv && entry.check == check && entry.depth >= depth) {
-        const int score = from_table(entry.score, ply);
-        if (entry.bound == EXACT || (entry.bound == LOWER && score >= beta) ||
-            (entry.bound == UPPER && score <= alpha))
-            return score;
-    }
+    const HashEntry known = table_.probe(pos.key());
+    const int known_score = from_table(known, ply, pos.rule50());
+    if (!pv_node && known_score != NO_SCORE && pos.rule50() < 90 && settles(known.bound(), known_score, beta))
+        return known_score;
 
-    MoveList list;
-    generate(pos, ALL, list);
-    if (!list.size) return pos.in_check() ? -MATE + ply : DRAW;
-    order(pos, list, hash_move);
-
-    const int original_alpha = alpha;
-    int best = -INFINITE_SCORE;
-    Move best_move;
-    for (Move m : list) {
-        if (root && std::find(excluded_.begin(), excluded_.end(), m) != excluded_.end()) continue;
-        if (root && !limits_.root_moves.empty() &&
-            std::find(limits_.root_moves.begin(), limits_.root_moves.end(), m) == limits_.root_moves.end())
-            continue;
-        std::vector<Move> child_pv;
-        const Position next = enter(pos, m);
-        int score;
-        if (best == -INFINITE_SCORE) {
-            score = -negamax(next, -beta, -alpha, depth - 1, ply + 1, pv ? &child_pv : nullptr);
-        } else {
-            score = -negamax(next, -alpha - 1, -alpha, depth - 1, ply + 1, nullptr);
-            if (!aborted_ && score > alpha && score < beta)
-                score = -negamax(next, -beta, -alpha, depth - 1, ply + 1, pv ? &child_pv : nullptr);
+    int raw_eval = NO_SCORE, best = -MATE + ply, futility = 0;
+    if (!in_check) {
+        raw_eval = known.eval != NO_SCORE ? known.eval : evaluator_.evaluate(pos);
+        best = corrected(pos, raw_eval);
+        if (known_score != NO_SCORE && !is_mate_score(known_score) &&
+            settles(known.bound(), known_score, best + 1))
+            best = known_score;
+        if (best >= beta) {
+            if (known.bound() == NO_BOUND) table_.store(pos.key(), Move(), best, raw_eval, 0, LOWER, false);
+            return best;
         }
-        leave();
-        if (aborted_) return 0;
-        if (score > best) {
-            best = score;
-            best_move = m;
-            if (pv) {
-                pv->assign(1, m);
-                pv->insert(pv->end(), child_pv.begin(), child_pv.end());
+        alpha = std::max(alpha, best);
+        futility = best + 150;
+    }
+
+    Move hash_move = Move::from_raw(known.move);
+    if (hash_move && ((!in_check && !is_noisy(pos, hash_move)) || !pos.is_legal(hash_move)))
+        hash_move = Move();
+    const MovePicker::Hints hints{Move(),
+                                  {frame(ply - 1).replies, frame(ply - 2).replies, frame(ply - 4).replies},
+                                  in_check ? attacked_squares(pos, ~pos.side_to_move()) : 0};
+    MovePicker picker(pos, *histories_, hash_move, in_check ? &hints : nullptr);
+    Move best_move;
+    // Once an evasion avoids mate, the quiet ones left are not worth the nodes.
+    while (const Move m = picker.next(best > -MATE_IN_MAX)) {
+        if (!in_check && m.kind() != Move::PROMOTION) {
+            const int hope = futility + VICTIM_VALUE[pos.captured_type(m)];
+            if (hope <= alpha && !pos.gives_check(m)) {
+                best = std::max(best, hope);
+                continue;
             }
         }
-        alpha = std::max(alpha, score);
-        if (alpha >= beta) break;
+        enter(ply, m);
+        const int score = -quiescence(-beta, -alpha, ply + 1);
+        leave();
+        if (aborted_) return 0;
+        if (score <= best) continue;
+        best = score;
+        if (score <= alpha) continue;
+        best_move = m;
+        if (score >= beta) break;
+        alpha = score;
+        extend_line(ply, m);  // only a wide window gets here
     }
-    if (!root || excluded_.empty())
-        entry = {check, best_move.raw(), int16_t(to_table(best, ply)), int8_t(std::min(depth, 127)),
-                 uint8_t(best >= beta ? LOWER : best > original_alpha ? EXACT : UPPER)};
+    table_.store(pos.key(), best_move, to_table(best, ply), raw_eval, 0, best >= beta ? LOWER : UPPER,
+                 known.was_pv());
     return best;
+}
+
+int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node) {
+    if (depth <= 0) return quiescence(alpha, beta, ply);
+    if (out_of_budget()) return 0;
+
+    Frame& here = frame(ply);
+    const Position& pos = here.pos;
+    const Color us = pos.side_to_move();
+    const Move excluded = here.excluded;
+    const bool pv_node = beta - alpha > 1, in_check = pos.in_check();
+    if (pv_node) lines_[size_t(ply)].size = 0;
+    seldepth_ = std::max(seldepth_, ply);
+
+    if (!excluded) {
+        if (is_draw(ply)) return DRAW;
+        if (ply >= MAX_PLY - 1) return in_check ? DRAW : corrected(pos, evaluator_.evaluate(pos));
+        if (alpha < DRAW && can_repeat(ply)) {
+            alpha = DRAW;
+            if (alpha >= beta) return alpha;
+        }
+        // No line from here can beat a faster mate that is already known.
+        alpha = std::max(alpha, -MATE + ply);
+        beta = std::min(beta, MATE - ply - 1);
+        if (alpha >= beta) return alpha;
+    }
+
+    const HashEntry known = table_.probe(pos.key());
+    const int known_score = from_table(known, ply, pos.rule50());
+    if (!pv_node && !excluded && known.depth >= depth && known_score != NO_SCORE && pos.rule50() < 90 &&
+        settles(known.bound(), known_score, beta))
+        return known_score;
+    const bool was_pv = pv_node || known.was_pv();
+    Move hash_move = Move::from_raw(known.move);
+    if (hash_move && !pos.is_legal(hash_move)) hash_move = Move();
+
+    // `eval` is the best guess at the score: the static evaluation, or a stored score that improves on it.
+    int raw_eval = NO_SCORE, eval = NO_SCORE;
+    if (in_check) {
+        here.static_eval = NO_SCORE;
+    } else if (excluded) {
+        eval = here.static_eval;
+    } else {
+        raw_eval = known.eval != NO_SCORE ? known.eval : evaluator_.evaluate(pos);
+        eval = here.static_eval = corrected(pos, raw_eval);
+        if (known_score != NO_SCORE && settles(known.bound(), known_score, eval + 1)) eval = known_score;
+    }
+    const int previous_eval =
+        frame(ply - 2).static_eval != NO_SCORE ? frame(ply - 2).static_eval : frame(ply - 4).static_eval;
+    const bool improving = !in_check && (previous_eval == NO_SCORE || here.static_eval > previous_eval);
+    frame(ply + 1).killer = Move();
+
+    if (!pv_node && !in_check && !excluded) {
+        // Razoring: far behind, so only a capture can help.
+        if (depth <= 3 && eval + 250 + 200 * depth * depth <= alpha) {
+            const int score = quiescence(alpha, alpha + 1, ply);
+            if (score <= alpha) return score;
+        }
+
+        // Reverse futility: far enough ahead that some move will hold beta.
+        if (depth <= 8 && !was_pv && !is_mate_score(eval) && !is_mate_score(beta) &&
+            eval - 80 * (depth - improving) >= beta)
+            return (eval + beta) / 2;
+
+        // Null move: if even passing holds beta, a real move will too. Not in zugzwang, which is common
+        // with a single piece left; when the stakes are high, a normal search checks the result.
+        if (cut_node && eval >= beta && here.static_eval >= beta + 120 - 20 * depth && !is_mate_score(beta) &&
+            frame(ply - 1).move && ply >= null_move_ban_ &&
+            more_than_one(pos.pieces(us) & ~pos.pieces(PAWN, KING))) {
+            const int reduced = depth - (4 + depth / 3 + std::min((eval - beta) / 200, 3));
+            enter(ply, Move());
+            const int score = -search_node(-beta, -beta + 1, reduced, ply + 1, false);
+            leave();
+            if (aborted_) return 0;
+            if (score >= beta) {
+                const int proven = is_mate_score(score) ? beta : score;  // passing proves no mate
+                if (null_move_ban_ || depth < 12) return proven;
+                null_move_ban_ = ply + 1 + 3 * std::max(reduced, 1) / 4;
+                const int verified = search_node(beta - 1, beta, reduced, ply, false);
+                null_move_ban_ = 0;
+                if (aborted_) return 0;
+                if (verified >= beta) return proven;
+            }
+        }
+    }
+
+    // Without a hash move the ordering is poor; a shallower search finds one for next time.
+    if (depth >= 4 && !hash_move && !excluded && (pv_node || cut_node)) --depth;
+
+    const Bitboard attacked = attacked_squares(pos, ~us);
+    const MovePicker::Hints hints{
+        here.killer, {frame(ply - 1).replies, frame(ply - 2).replies, frame(ply - 4).replies}, attacked};
+    MovePicker picker(pos, *histories_, hash_move, &hints);
+    const bool hash_move_noisy = hash_move && is_noisy(pos, hash_move);
+
+    const int original_alpha = alpha;
+    int best = -INFINITE_SCORE, count = 0;
+    Move best_move;
+    bool skip_quiets = false;
+    Move quiets[64], noisies[32];  // searched without success
+    int quiet_count = 0, noisy_count = 0;
+
+    while (const Move m = picker.next(skip_quiets)) {
+        if (m == excluded) continue;
+        ++count;
+        const bool quiet = !is_noisy(pos, m);
+        const Piece piece = pos.piece_on(m.from());
+        const int history =
+            quiet ? 2 * histories_->quiet[us][Histories::danger(attacked, m)][m.from_to()] +
+                        (*hints.replies[0])[piece][m.to()] + (*hints.replies[1])[piece][m.to()]
+                  : histories_->capture[piece][m.to()][pos.captured_type(m)];
+        int reduced_by = reduction(quiet, depth, count);
+
+        if (best > -MATE_IN_MAX && pos.has_non_pawn_material(us)) {
+            const int late_depth = std::max(depth - 1 - reduced_by / 1024, 0);
+            if (quiet) {
+                if (count >= (4 + depth * depth) / (improving ? 1 : 2)) skip_quiets = true;
+                if (!in_check && late_depth <= 7 && here.static_eval + 120 + 100 * late_depth <= alpha &&
+                    !pos.gives_check(m)) {
+                    skip_quiets = true;
+                    continue;
+                }
+                if (late_depth <= 4 && history < -4000 * depth) continue;
+                if (!pos.see_ge(m, -25 * late_depth * late_depth)) continue;
+            } else if (!pos.see_ge(m, -90 * depth)) {
+                continue;
+            }
+        }
+
+        // Singular extension: look deeper if every other move is clearly worse than the hash move.
+        int extension = 0;
+        if (m == hash_move && !excluded && depth >= 6 && known.depth >= depth - 3 &&
+            (known.bound() & LOWER) && known_score != NO_SCORE && !is_mate_score(known_score)) {
+            const int target = known_score - 2 * depth;
+            here.excluded = m;
+            const int score = search_node(target - 1, target, (depth - 1) / 2, ply, cut_node);
+            here.excluded = Move();
+            if (aborted_) return 0;
+            if (score < target) extension = !pv_node && score < target - 20 ? 2 : 1;
+            else if (target >= beta) return target;  // several moves refute the opponent's last one
+            else if (known_score >= beta) extension = -2;
+            else if (cut_node) extension = -1;
+        }
+
+        enter(ply, m);
+        const int new_depth = depth - 1 + extension;
+        int score = -INFINITE_SCORE;
+        bool full_search = !pv_node || count > 1;
+        if (depth >= 2 && count > 1 + pv_node) {
+            if (was_pv) reduced_by -= 1024;
+            if (cut_node) reduced_by += 1536;
+            if (!improving) reduced_by += 512;
+            if (frame(ply + 1).pos.in_check()) reduced_by -= 1024;
+            if (hash_move_noisy && quiet) reduced_by += 768;
+            if (m == here.killer) reduced_by -= 1024;
+            reduced_by -= history / 12;
+            const int reduced = std::clamp(new_depth - reduced_by / 1024, 1, std::max(new_depth, 1));
+            score = -search_node(-alpha - 1, -alpha, reduced, ply + 1, true);
+            full_search = score > alpha && reduced < new_depth;
+        }
+        if (full_search && !aborted_) score = -search_node(-alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
+        if (pv_node && !aborted_ && (count == 1 || score > alpha))
+            score = -search_node(-beta, -alpha, new_depth, ply + 1, false);
+        leave();
+        if (aborted_) return 0;
+
+        if (score > best) {
+            best = score;
+            if (score > alpha) {
+                best_move = m;
+                if (score >= beta) break;
+                alpha = score;
+                extend_line(ply, m);  // only a wide window gets here
+            }
+        }
+        if (m == best_move) continue;
+        if (quiet && quiet_count < 64) quiets[quiet_count++] = m;
+        if (!quiet && noisy_count < 32) noisies[noisy_count++] = m;
+    }
+
+    if (!count) return excluded ? alpha : in_check ? -MATE + ply : DRAW;
+
+    if (best_move) {
+        const int bonus = std::min(150 * depth - 50, 1600);
+        const auto reward_noisy = [&](Move m, int amount) {
+            reinforce(histories_->capture[pos.piece_on(m.from())][m.to()][pos.captured_type(m)], amount);
+        };
+        if (is_noisy(pos, best_move)) {
+            reward_noisy(best_move, bonus);
+        } else {
+            if (best >= beta) here.killer = best_move;
+            reward_quiet(ply, attacked, best_move, bonus);
+            for (int i = 0; i < quiet_count; ++i) reward_quiet(ply, attacked, quiets[i], -bonus);
+        }
+        for (int i = 0; i < noisy_count; ++i) reward_noisy(noisies[i], -bonus);
+    }
+
+    if (!excluded) {
+        const Bound bound = best >= beta ? LOWER : best > original_alpha ? EXACT : UPPER;
+        if (!in_check && !(best_move && is_noisy(pos, best_move)) && !is_mate_score(best) &&
+            settles(bound, best, here.static_eval + 1))
+            histories_->learn_correction(pos, best - here.static_eval, depth);
+        table_.store(pos.key(), best_move, to_table(best, ply), raw_eval, depth, bound, was_pv);
+    }
+    return best;
+}
+
+// Searches the root moves [first, last). Each one that raises alpha gets a new line and goes to the front.
+int Searcher::search_root(int alpha, int beta, int depth, size_t first, size_t last) {
+    const auto begin = root_lines_.begin() + std::ptrdiff_t(first);
+    int best = -INFINITE_SCORE;
+    for (int i = 0; i < int(last - first); ++i) {
+        const Move m = begin[i].pv[0];
+        seldepth_ = 0;
+        enter(0, m);
+        int score = -INFINITE_SCORE;
+        if (i > 0) {
+            int reduced = depth - 1;
+            if (depth >= 3 && i >= 3)
+                reduced -= std::max(reduction(!is_noisy(root_, m), depth, i + 1) / 1024 - 1, 0);
+            score = -search_node(-alpha - 1, -alpha, reduced, 1, true);
+            if (!aborted_ && score > alpha && reduced < depth - 1)
+                score = -search_node(-alpha - 1, -alpha, depth - 1, 1, true);
+        }
+        if (!aborted_ && (i == 0 || score > alpha)) score = -search_node(-beta, -alpha, depth - 1, 1, false);
+        leave();
+        if (aborted_) break;
+        best = std::max(best, score);
+        if (score <= alpha) continue;
+        RootLine& line = begin[i];
+        line.score = score;
+        line.depth = depth;
+        line.seldepth = seldepth_;
+        line.pv.resize(1);
+        line.pv.insert(line.pv.end(), lines_[1].moves, lines_[1].moves + lines_[1].size);
+        std::rotate(begin, begin + i, begin + i + 1);
+        if (score >= beta) break;
+        alpha = score;
+    }
+    return best;
+}
+
+// Finds the best of the root moves [first, last) and puts it first. False if interrupted.
+bool Searcher::aspire(int depth, size_t first, size_t last) {
+    const int guess = root_lines_[first].score;
+    int width = 15, alpha = -INFINITE_SCORE, beta = INFINITE_SCORE;
+    if (depth >= 4 && !is_mate_score(guess)) {
+        alpha = guess - width;
+        beta = guess + width;
+    }
+    while (true) {
+        const int score = search_root(alpha, beta, depth, first, last);
+        if (aborted_) return false;
+        width *= 2;
+        if (score <= alpha) {
+            beta = (alpha + beta) / 2;
+            alpha = width > 1000 ? -INFINITE_SCORE : score - width;
+        } else if (score >= beta) {
+            beta = width > 1000 ? INFINITE_SCORE : score + width;
+        } else {
+            return true;
+        }
+    }
 }
 
 std::vector<RootLine> Searcher::search(const Limits& limits, const Callback& on_iteration) {
@@ -171,49 +526,52 @@ std::vector<RootLine> Searcher::search(const Limits& limits, const Callback& on_
     start_ = std::chrono::steady_clock::now();
     nodes_ = 0;
     aborted_ = false;
-    excluded_.clear();
+    null_move_ban_ = 0;
+    table_.next_generation();
     evaluator_.reset(root_);
+    const int root_eval = evaluator_.evaluate(root_);
+
+    for (int ply = -PAST; ply < 0; ++ply) frame(ply).replies = &histories_->continuation[Histories::NO_MOVE];
+    Frame& root = frame(0);
+    root.pos = root_;
+    root.static_eval = root_.in_check() ? NO_SCORE : corrected(root_, root_eval);
+    root.reversible = std::min(root_.rule50(), int(game_length_));
+    keys_.resize(game_length_ + MAX_PLY + 1);
+    keys_[game_length_] = root_.key();
 
     MoveList legal;
     generate(root_, ALL, legal);
-    std::vector<Move> candidates;
-    for (Move m : legal)
-        if (limits.root_moves.empty() ||
-            std::find(limits.root_moves.begin(), limits.root_moves.end(), m) != limits.root_moves.end())
-            candidates.push_back(m);
-    if (candidates.empty()) return {};
-
-    // Until depth 1 completes, any legal moves will do.
-    const size_t count = std::min(candidates.size(), size_t(std::max(1, limits.multipv)));
-    std::vector<RootLine> lines(count);
-    for (size_t i = 0; i < count; ++i) {
-        lines[i].score = evaluator_.evaluate(root_);
-        lines[i].pv = {candidates[i]};
+    root_lines_.clear();
+    for (Move m : legal) {
+        if (!limits.root_moves.empty() &&
+            std::find(limits.root_moves.begin(), limits.root_moves.end(), m) == limits.root_moves.end())
+            continue;
+        root_lines_.push_back({root_eval, 0, 0, {m}});
+        root_lines_.back().pv.reserve(MAX_PLY);
     }
+    if (root_lines_.empty()) return {};
 
-    const size_t history = keys_.size();
-    for (int depth = 1; depth <= std::min(limits.depth, MAX_PLY - 1); ++depth) {
-        std::vector<RootLine> found;
-        excluded_.clear();
-        while (found.size() < count) {
-            RootLine line;
-            seldepth_ = 0;
-            line.score = negamax(root_, -INFINITE_SCORE, INFINITE_SCORE, depth, 0, &line.pv);
-            if (aborted_) break;
-            line.depth = depth;
-            line.seldepth = seldepth_;
-            excluded_.push_back(line.pv.front());
-            found.push_back(std::move(line));
-        }
-        keys_.resize(history);
-        if (aborted_) break;
-        std::stable_sort(found.begin(), found.end(),
+    const size_t total = root_lines_.size();
+    const size_t count = std::min(total, size_t(std::max(1, limits.multipv)));
+    std::vector<RootLine> best(count);
+    const auto collect = [&] {
+        const auto end = root_lines_.begin() + std::ptrdiff_t(count);
+        std::stable_sort(root_lines_.begin(), end,
                          [](const RootLine& a, const RootLine& b) { return a.score > b.score; });
-        lines = std::move(found);
-        if (on_iteration) on_iteration(lines);
-        if (count == 1 && lines[0].score != DRAW && MATE - std::abs(lines[0].score) <= depth) break;
+        std::copy(root_lines_.begin(), end, best.begin());
+    };
+
+    for (int depth = 1; depth <= std::min(limits.depth, MAX_PLY - 1); ++depth) {
+        // If every move is wanted, each gets a search of its own instead of competing with the others.
+        for (size_t i = 0; i < count && aspire(depth, i, count == total ? i + 1 : total); ++i) {
+        }
+        if (aborted_) break;
+        collect();
+        if (on_iteration) on_iteration(best);
+        if (count == 1 && is_mate_score(best[0].score) && MATE - std::abs(best[0].score) <= depth) break;
     }
-    return lines;
+    if (count > 1 || aborted_) collect();
+    return best;
 }
 
 }  // namespace remora
