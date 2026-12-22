@@ -46,13 +46,13 @@ class PolicyConfig:
     worried_cp: int = -8  # below this: worried_nodes
     danger_cp: int = -40  # below this: danger_nodes
     floor_cp: int = -10  # never steer below this
-    mate_dodge_floor_cp: int = -50  # ...except to avoid delivering checkmate
+    mate_dodge_floor_cp: int = -300  # ...except to dodge checkmate: who hangs mate in 1 is weak
     ahead_cp: int = 60  # above this: steer back
     target_cp: int = 25  # a small plus is a safer place to stop than exactly 0
 
     scan_nodes: int = 40_000
     worried_nodes: int = 120_000
-    danger_nodes: int = 300_000
+    danger_nodes: int = 800_000
     survey_nodes: int = 60_000
     verify_nodes: int = 25_000
     max_verifications: int = 5

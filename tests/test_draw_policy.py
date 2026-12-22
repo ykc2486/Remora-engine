@@ -123,8 +123,9 @@ class TestAhead:
         decision, _ = choose(scores, chess.Board(self.BACK_RANK))
         assert decision.move.uci() == "a1c1"
 
-    def test_prefers_a_tiny_minus_over_checkmating(self) -> None:
-        scores = {"a1a8": MATE_CP - 1, "a1b1": -35}
+    def test_plays_on_slightly_worse_rather_than_checkmating(self) -> None:
+        # Only a weak opponent hangs mate in one, so a -190 position is still a likely draw.
+        scores = {"a1a8": MATE_CP - 1, "a1b1": -190}
         decision, _ = choose(scores, chess.Board(self.BACK_RANK))
         assert decision.move.uci() == "a1b1"
 
