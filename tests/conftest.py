@@ -87,6 +87,7 @@ class MockEvaluator:
 
 @pytest.fixture(scope="session")
 def model_path() -> Path:
+    pytest.importorskip("onnxruntime", reason="needs `uv sync --extra nn`")
     if not DEFAULT_MODEL_PATH.is_file():
         pytest.fail(f"Expected converted ONNX model at {DEFAULT_MODEL_PATH}")
     return DEFAULT_MODEL_PATH

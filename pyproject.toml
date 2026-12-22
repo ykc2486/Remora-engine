@@ -5,19 +5,22 @@ build-backend = "hatchling.build"
 [project]
 name = "draw-chess"
 version = "0.1.0"
-description = "CPU-only relentless draw-seeking and strict draw-forcing chess engine using ONNX Runtime and Lc0 networks"
+description = "Draw-seeking chess engine: a policy layer over a small, node-budgeted Stockfish search"
 requires-python = ">=3.11,<3.13"
 dependencies = [
     "python-chess>=1.999",
     "numpy>=1.26,<2.5",
-    "onnxruntime-gpu[cuda,cudnn]>=1.18; sys_platform == 'linux'",
-    "onnxruntime-openvino==1.24.1; sys_platform == 'win32'",
-    "openvino==2025.4.1; sys_platform == 'win32'",
-    "onnxruntime>=1.18; sys_platform != 'linux' and sys_platform != 'win32'",
     "tqdm>=4.66",
 ]
 
 [project.optional-dependencies]
+# Lc0 backends (Backend=python/cpp) only; the default Stockfish core needs none of this.
+nn = [
+    "onnxruntime-gpu[cuda,cudnn]>=1.18; sys_platform == 'linux'",
+    "onnxruntime-openvino==1.24.1; sys_platform == 'win32'",
+    "openvino==2025.4.1; sys_platform == 'win32'",
+    "onnxruntime>=1.18; sys_platform != 'linux' and sys_platform != 'win32'",
+]
 lczerolens = ["lczerolens"]
 maia = [
     "maia2; python_version < '3.13'",
