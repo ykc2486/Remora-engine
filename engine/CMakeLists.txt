@@ -75,9 +75,10 @@ set_tests_properties(bad_network_exit_code PROPERTIES WILL_FAIL TRUE)
 set_tests_properties(bad_network_message PROPERTIES PASS_REGULAR_EXPRESSION "cannot use REMORA_NET")
 
 # Self-play data generator and network trainer.
-add_library(remora_train STATIC train/record.cpp train/selfplay.cpp)
+add_library(remora_train STATIC train/record.cpp train/selfplay.cpp train/network.cpp train/model.cpp
+            train/dataset.cpp)
 target_link_libraries(remora_train PUBLIC remora_core)
-foreach(name datagen)
+foreach(name datagen trainer)
     add_executable(${name} train/${name}.cpp)
     target_link_libraries(${name} PRIVATE remora_train)
 endforeach()
