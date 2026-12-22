@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import os
 import signal
+import threading
+import time
+from pathlib import Path
 
 import chess
 import pytest
@@ -57,6 +60,25 @@ class TestStockfishAnalyzer:
         assert analyzer.pid is not None
         os.kill(analyzer.pid, signal.SIGTERM)
         assert analyzer.analyse(chess.Board(), 1_000)[0].move in chess.Board().legal_moves
+
+    def test_stop_interrupts_a_running_search(self, analyzer: StockfishAnalyzer) -> None:
+        analyzer.start()
+        stop = threading.Event()
+
+        def interrupt() -> None:
+            stop.set()
+            analyzer.stop()
+
+        threading.Timer(0.2, interrupt).start()
+        started = time.monotonic()
+        lines = analyzer.analyse(chess.Board(), 50_000_000, stop_event=stop)
+        assert time.monotonic() - started < 1.5
+        assert lines[0].move in chess.Board().legal_moves
+
+
+def test_wrong_explicit_path_raises(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="nowhere"):
+        StockfishAnalyzer(tmp_path / "nowhere").start()
 
 
 def test_missing_binary_raises(monkeypatch: pytest.MonkeyPatch) -> None:

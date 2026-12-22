@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import logging
+import threading
+from concurrent.futures import CancelledError
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Sequence
@@ -15,6 +17,13 @@ from draw_chess.veto import find_stockfish_binary
 logger = logging.getLogger(__name__)
 
 MATE_CP = 30_000
+
+# python-chess cancels the request instead when the process dies just before it is submitted.
+_CRASHED = (chess.engine.EngineTerminatedError, CancelledError)
+
+
+class StockfishUnavailable(RuntimeError):
+    """Stockfish died and could not be restarted."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +43,7 @@ class StockfishAnalyzer:
         self.nodes_searched = 0
         self._engine: chess.engine.SimpleEngine | None = None
         self._game = object()
+        self._running: chess.engine.SimpleAnalysisResult | None = None
 
     @property
     def pid(self) -> int | None:
@@ -42,6 +52,8 @@ class StockfishAnalyzer:
     def start(self) -> None:
         if self._engine is not None:
             return
+        if self.path is not None and not Path(self.path).is_file():
+            raise FileNotFoundError(f"StockfishPath is not a file: {self.path}")
         binary = find_stockfish_binary(self.path)
         if binary is None:
             raise FileNotFoundError(
@@ -57,11 +69,17 @@ class StockfishAnalyzer:
     def new_game(self) -> None:
         self._game = object()
 
+    def stop(self) -> None:
+        """End the running search early, if it accepts being stopped. Safe from any thread."""
+        running = self._running
+        if running is not None:
+            running.stop()
+
     def close(self) -> None:
         if self._engine is not None:
             try:
                 self._engine.quit()
-            except (chess.engine.EngineError, TimeoutError):
+            except (chess.engine.EngineError, TimeoutError, CancelledError):
                 self._engine.close()
             self._engine = None
 
@@ -73,15 +91,22 @@ class StockfishAnalyzer:
         multipv: int = 1,
         root_moves: Sequence[chess.Move] | None = None,
         time_s: float | None = None,
+        stop_event: threading.Event | None = None,
     ) -> list[Line]:
-        """Return analysed root moves, best first."""
+        """Return analysed root moves, best first.
+
+        With `stop_event`, setting it and calling `stop()` ends the search early.
+        """
         limit = chess.engine.Limit(nodes=nodes, time=time_s)
         try:
-            infos = self._run(board, limit, multipv, root_moves)
-        except chess.engine.EngineTerminatedError:
+            infos = self._run(board, limit, multipv, root_moves, stop_event)
+        except _CRASHED:
             logger.warning("Stockfish process died; restarting it")
             self.close()
-            infos = self._run(board, limit, multipv, root_moves)
+            try:
+                infos = self._run(board, limit, multipv, root_moves, stop_event)
+            except (OSError, chess.engine.EngineError, CancelledError) as exc:
+                raise StockfishUnavailable("Stockfish died and could not be restarted") from exc
 
         self.nodes_searched += max((info.get("nodes", 0) for info in infos), default=0)
         lines = [
@@ -103,9 +128,20 @@ class StockfishAnalyzer:
         limit: chess.engine.Limit,
         multipv: int,
         root_moves: Sequence[chess.Move] | None,
+        stop_event: threading.Event | None,
     ) -> list[chess.engine.InfoDict]:
         self.start()
         assert self._engine is not None
-        return self._engine.analyse(
+        with self._engine.analysis(
             board, limit, multipv=multipv, game=self._game, root_moves=root_moves
-        )
+        ) as analysis:
+            if stop_event is not None:
+                # Publish before checking, so a concurrent stop() cannot fall between the two.
+                self._running = analysis
+                if stop_event.is_set():
+                    analysis.stop()
+            try:
+                analysis.wait()
+            finally:
+                self._running = None
+            return analysis.multipv

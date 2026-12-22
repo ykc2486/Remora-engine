@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import io
 import json
+import os
+import signal
 import subprocess
 import sys
 import time
@@ -142,3 +144,69 @@ class TestSearch:
         )
         assert done.returncode == 0
         assert "readyok" in done.stdout
+
+    @pytest.mark.parametrize("bad", ["position startpos moves e2e5", "position fen garbage"])
+    def test_bad_position_ends_the_process_instead_of_hanging(self, bad: str) -> None:
+        done = subprocess.run(
+            [sys.executable, "-m", "draw_chess.uci"],
+            input=f"isready\n{bad}\n",
+            cwd=PROJECT_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert done.returncode != 0
+
+    def test_stop_is_prompt_even_at_the_largest_budget(self, session: Session) -> None:
+        # A rook down: the danger budget at NodeScale 1000 takes several seconds.
+        session.send(
+            "setoption name NodeScale value 1000",
+            "isready",
+            "position fen r1bqkbnr/pppppppp/2n5/8/8/2N5/PPPPPPPP/2BQKBNR w Kkq - 0 1",
+            "go infinite",
+        )
+        time.sleep(2.5)  # Past the scan and worried searches, inside the 8M-node one
+        started = time.monotonic()
+        session.send("stop")
+        assert time.monotonic() - started < 1.0
+        assert len(session.lines("bestmove")) == 1
+
+
+@needs_stockfish
+class TestStockfishCrash:
+    def test_a_crash_right_before_go_is_survived(self, session: Session) -> None:
+        session.send("isready", "position startpos")
+        os.kill(session.uci._analyzer.pid, signal.SIGTERM)
+        session.send("go movetime 500")
+        session.finish()
+        assert session.lines("info depth"), "played a fallback move without searching"
+
+    @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs pgrep and symlinks")
+    def test_exits_loudly_when_stockfish_cannot_come_back(self, tmp_path: Path) -> None:
+        binary = tmp_path / "stockfish"
+        binary.symlink_to(find_stockfish_binary().resolve())
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "draw_chess.uci"],
+            cwd=PROJECT_ROOT,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        try:
+            proc.stdin.write(f"setoption name StockfishPath value {binary}\nisready\n")
+            proc.stdin.flush()
+            assert proc.stdout.readline().strip() == "readyok"
+            binary.unlink()
+            (child,) = subprocess.check_output(["pgrep", "-P", str(proc.pid)], text=True).split()
+            os.kill(int(child), signal.SIGKILL)
+            proc.stdin.write("position startpos\ngo movetime 500\n")
+            proc.stdin.flush()
+            # stdin stays open: the engine must leave on its own.
+            assert proc.wait(timeout=10) != 0
+            output = proc.stdout.read()
+            assert "info string error" in output
+            assert "bestmove" not in output
+        finally:
+            proc.kill()
+            proc.wait()

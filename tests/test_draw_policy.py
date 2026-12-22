@@ -37,6 +37,7 @@ class ScriptedAnalyzer:
         multipv: int = 1,
         root_moves: Sequence[chess.Move] | None = None,
         time_s: float | None = None,
+        stop_event: threading.Event | None = None,
     ) -> list[Line]:
         self.nodes_searched += nodes
         self.budgets.append(nodes)
@@ -132,6 +133,11 @@ class TestAhead:
     def test_mates_rather_than_loses(self) -> None:
         decision, _ = choose({"a1a8": MATE_CP - 1}, chess.Board(self.BACK_RANK))
         assert decision.move.uci() == "a1a8"
+
+    def test_out_of_budget_settles_for_an_unverified_line_with_a_margin(self) -> None:
+        # 100k nodes pay for the scan and the survey but not for any verification.
+        decision, _ = choose({"e2e4": 400, "d2d4": 120, "g1f3": 30}, max_nodes=100_000)
+        assert decision.move.uci() == "d2d4"
 
     def test_strict_draw_off_plays_to_win(self) -> None:
         decision, _ = choose(

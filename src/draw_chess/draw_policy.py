@@ -33,6 +33,7 @@ class Analyzer(Protocol):
         multipv: int = 1,
         root_moves: Sequence[chess.Move] | None = None,
         time_s: float | None = None,
+        stop_event: threading.Event | None = None,
     ) -> list[Line]: ...
 
 
@@ -79,7 +80,7 @@ def is_drawn(board: chess.Board) -> bool:
 
 
 class _Budget:
-    """Clock, node and stop limits for one move. The first search always runs."""
+    """Clock, node and stop limits for one move. The first search always completes."""
 
     def __init__(
         self,
@@ -121,11 +122,17 @@ class _Budget:
             or (self._stop is not None and self._stop.is_set())
         ):
             return []
+        interruptible = self._stop if self._started else None
         self._started = True
         if time_s is not None:
             time_s = max(time_s, 0.001)
         return self._analyzer.analyse(
-            board, max(1, nodes), multipv=multipv, root_moves=root_moves, time_s=time_s
+            board,
+            max(1, nodes),
+            multipv=multipv,
+            root_moves=root_moves,
+            time_s=time_s,
+            stop_event=interruptible,
         )
 
 
@@ -198,7 +205,13 @@ class DrawPolicy:
         safe = [ln for ln in survey if ln.cp >= cfg.floor_cp and not _mates(board, ln.move)]
         for candidate in safe[: cfg.max_verifications]:
             checked = budget.search(board, cfg.verify_nodes, root_moves=[candidate.move])
-            if checked and checked[0].cp >= cfg.floor_cp:
+            if not checked:
+                # Out of budget. Survey scores are rough, so demand a real margin.
+                rough = [ln for ln in safe if ln.cp >= cfg.ahead_cp]
+                if rough:
+                    return rough[0]
+                break
+            if checked[0].cp >= cfg.floor_cp:
                 return checked[0]
 
         if not _mates(board, best.move):

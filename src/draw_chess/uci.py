@@ -6,6 +6,7 @@ import argparse
 import datetime as dt
 import json
 import logging
+import os
 import sys
 import threading
 from dataclasses import replace
@@ -14,7 +15,7 @@ from typing import TextIO
 
 import chess
 
-from draw_chess.analyzer import StockfishAnalyzer
+from draw_chess.analyzer import StockfishAnalyzer, StockfishUnavailable
 from draw_chess.cpp_bridge import CppUCIBridge
 from draw_chess.draw_policy import DrawPolicy, PolicyConfig
 from draw_chess.evaluator import Lc0OnnxEvaluator
@@ -177,6 +178,8 @@ class UCISession:
             active.stopped_before_hit = True
         active.stop_event.set()
         active.ponder_release.set()
+        if self._analyzer is not None:
+            self._analyzer.stop()
         if self.backend == "cpp" and self._cpp_bridge is not None:
             self._cpp_bridge.stop()
         if active.thread is not None and active.thread.is_alive():
@@ -678,6 +681,11 @@ class UCISession:
                         "veto": veto_info,
                     }
                 )
+            except (StockfishUnavailable, FileNotFoundError) as exc:
+                # Leave visibly: playing fallback moves for the rest of the game would lose it.
+                logger.exception("Stockfish is unavailable")
+                self._send(f"info string error: {exc}; exiting")
+                os._exit(1)
             except Exception:
                 logger.exception("Search thread raised an exception")
             finally:
@@ -721,10 +729,13 @@ class UCISession:
 
     def run_loop(self, inp: TextIO | None = None) -> None:
         stream = inp if inp is not None else sys.stdin
-        for raw in stream:
-            if not self.process_line(raw):
-                return
-        self._shutdown()
+        try:
+            for raw in stream:
+                if not self.process_line(raw):
+                    return
+        finally:
+            # Engine threads are not daemons, so an unclosed one would keep a crashed process alive.
+            self._shutdown()
 
     def _shutdown(self) -> None:
         """Stop searching and close every engine subprocess."""
