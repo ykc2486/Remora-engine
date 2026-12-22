@@ -224,7 +224,7 @@ int Searcher::quiescence(int alpha, int beta, int ply) {
             return best;
         }
         alpha = std::max(alpha, best);
-        futility = best + 150;
+        futility = best + 200;
     }
 
     Move hash_move = Move::from_raw(known.move);
@@ -237,7 +237,7 @@ int Searcher::quiescence(int alpha, int beta, int ply) {
     // Once an evasion avoids mate, the quiet ones left are not worth the nodes.
     while (const Move m = picker.next(best > -MATE_IN_MAX)) {
         if (!in_check && m.kind() != Move::PROMOTION) {
-            const int hope = futility + VICTIM_VALUE[pos.captured_type(m)];
+            const int hope = futility + VICTIM_VALUE[pos.captured_type(m)] * 3 / 2;
             if (hope <= alpha && !pos.gives_check(m)) {
                 best = std::max(best, hope);
                 continue;
