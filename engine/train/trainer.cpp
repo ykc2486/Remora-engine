@@ -69,7 +69,8 @@ double validation_loss(Model& model, const std::vector<Record>& records, float r
     return total / double(records.size());
 }
 
-int run_training(const std::string& out, const std::vector<std::string>& data, const Options& options, bool resume) {
+int run_training(const std::string& out, const std::vector<std::string>& data, const Options& options,
+                 bool resume) {
     int epoch = 0;
     std::optional<Model> model;
     if (resume) model = Model::load(out + ".ckpt", epoch);
