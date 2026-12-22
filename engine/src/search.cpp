@@ -429,7 +429,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
 
         enter(ply, m);
         const int new_depth = depth - 1 + extension;
-        int score = -INFINITE_SCORE;
+        int verify_depth = new_depth, score = -INFINITE_SCORE;
         bool full_search = !pv_node || count > 1;
         if (depth >= 2 && count > 1 + pv_node) {
             if (was_pv) reduced_by -= 1024;
@@ -441,8 +441,13 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
             const int reduced = std::clamp(new_depth - reduced_by / 1024, 1, std::max(new_depth, 1));
             score = -search_node(-alpha - 1, -alpha, reduced, ply + 1, true);
             full_search = score > alpha && reduced < new_depth;
+            if (full_search) {
+                // The better the move turned out, the deeper it is worth verifying.
+                verify_depth += (score > best + 60) - (score < best + 8);
+                full_search = reduced < verify_depth;
+            }
         }
-        if (full_search && !aborted_) score = -search_node(-alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
+        if (full_search && !aborted_) score = -search_node(-alpha - 1, -alpha, verify_depth, ply + 1, !cut_node);
         if (pv_node && !aborted_ && (count == 1 || score > alpha))
             score = -search_node(-beta, -alpha, new_depth, ply + 1, false);
         leave();
