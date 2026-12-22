@@ -295,8 +295,11 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
     Move hash_move = Move::from_raw(known.move);
     if (hash_move && !pos.is_legal(hash_move)) hash_move = Move();
     if (!pv_node && !excluded && known.depth >= depth && known_score != NO_SCORE && pos.rule50() < 90 &&
-        settles(known.bound(), known_score, beta))
+        settles(known.bound(), known_score, beta)) {
+        if (known_score >= beta && hash_move && !is_noisy(pos, hash_move))
+            reward_quiet(ply, attacked_squares(pos, ~us), hash_move, bonus_for(depth) / 2);
         return known_score;
+    }
 
     // `eval` is the best guess at the score: the static evaluation, or a stored score that improves on it.
     int raw_eval = NO_SCORE, eval = NO_SCORE;
