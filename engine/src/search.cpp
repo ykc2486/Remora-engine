@@ -46,7 +46,7 @@ int reduction(bool quiet, int depth, int count) {
 }
 
 // History bonus for a move that proved best in a search of this depth.
-int bonus_for(int depth) { return std::min(150 * depth - 50, 1600); }
+int bonus_for(int depth) { return std::min(200 * depth - 50, 1600); }
 
 // Moves of kings and pieces, found by the way they change the key: spots repetitions one ply early.
 struct ReversibleMoves {
@@ -403,13 +403,13 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
             const int late_depth = std::max(depth - 1 - reduced_by / 1024, 0);
             if (quiet) {
                 if (count >= (4 + depth * depth) / (improving ? 1 : 2)) skip_quiets = true;
-                if (!in_check && late_depth <= 7 && here.static_eval + 120 + 100 * late_depth <= alpha &&
+                if (!in_check && late_depth <= 7 && here.static_eval + 80 + 100 * late_depth <= alpha &&
                     !pos.gives_check(m)) {
                     skip_quiets = true;
                     continue;
                 }
-                if (late_depth <= 4 && history < -4000 * depth) continue;
-                if (!pos.see_ge(m, -25 * late_depth * late_depth)) continue;
+                if (late_depth <= 4 && history < -6000 * depth) continue;
+                if (!pos.see_ge(m, -18 * late_depth * late_depth)) continue;
             } else if (!pos.see_ge(m, -90 * depth)) {
                 continue;
             }
@@ -478,7 +478,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
         } else {
             if (best >= beta) here.killer = best_move;
             reward_quiet(ply, attacked, best_move, bonus);
-            for (int i = 0; i < quiet_count; ++i) reward_quiet(ply, attacked, quiets[i], -bonus);
+            for (int i = 0; i < quiet_count; ++i) reward_quiet(ply, attacked, quiets[i], -bonus * 7 / 10);
         }
         for (int i = 0; i < noisy_count; ++i) reward_noisy(noisies[i], -bonus);
     }
@@ -531,7 +531,7 @@ int Searcher::search_root(int alpha, int beta, int depth, size_t first, size_t l
 // Finds the best of the root moves [first, last) and puts it first. False if interrupted.
 bool Searcher::aspire(int depth, size_t first, size_t last) {
     const int guess = root_lines_[first].score;
-    int width = 15, alpha = -INFINITE_SCORE, beta = INFINITE_SCORE;
+    int width = 10, alpha = -INFINITE_SCORE, beta = INFINITE_SCORE;
     if (depth >= 4 && !is_mate_score(guess)) {
         alpha = guess - width;
         beta = guess + width;
