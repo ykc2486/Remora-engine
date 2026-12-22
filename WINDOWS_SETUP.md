@@ -2,6 +2,10 @@
 
 本文件給 Windows 上的 `agy` 或開發者接手完成環境建置、OpenVINO（`NPU` vs `Arc 140V`）測速與 `lichess-bot` 上線。
 
+> **2026-12 更新**：預設後端改為 `Backend=stockfish`（單執行緒 CPU，不需要 GPU / NPU / 模型 / OpenVINO）。
+> 只要完成 `uv sync`、下載 Stockfish（`uv run python scripts/benchmark.py --fetch-only`）並設定 `StockfishPath`，即可直接跳到第 5 節上線。
+> 第 1 至 4 節只在你想繼續使用 Lc0（`Backend=python` / `cpp`）時才需要，且須先執行 `uv sync --extra nn`。
+
 ## 1. 專案概要
 - **目標**：嚴格逼和西洋棋機器人 `draw-chess`（Lichess 帳號 `miguel676869`），以 `0.00` 和棋為核心目標。
 - **模型**：`models/t1-256x10-distilled-swa-2432500.fp16.onnx`（39 MB FP16，`112x8x8` 輸入，輸出 `/output/wdl` 與 `/output/policy`）。
@@ -40,12 +44,12 @@ uv run --no-sync python scripts/bench_openvino.py --model models/t1-256x10-disti
 1. 在 Windows clone `https://github.com/lichess-bot-devs/lichess-bot` 並建獨立 venv。
 2. 複製 `deploy/lichess-bot/config.yml.example` 為 `config.yml`，填入：
    - **Lichess Bot Token**（請放本地或環境變數，切勿 commit）
-   - Windows 路徑：`engine.dir`、`engine.name`、`ModelPath`、`CppEnginePath`、`VetoStockfishPath`、`TelemetryLogPath`
+   - Windows 路徑：`engine.dir`、`engine.name`、`StockfishPath`、`TelemetryLogPath`（Lc0 後端另需 `ModelPath`、`CppEnginePath`）
 3. 建議保留的既有客製化行為：
    - **不主動提和**、**收到和棋請求直接接受**
    - 賽後訊息：贏 → `"sorry, It wasn't my intention."`、輸 → `"Don't tell my owner..."`、和 → `"Good game!"`
-   - `ponder`: 在 Ultra 7 256V 低溫穩定後可開啟 `ponder: true`；若想更省電則設 `false`。
-   - `online_moves`: Masters 開局庫（前 12 ply）＋ 7 子 Lichess `online_egtb`。
+   - `ponder: false`：預設後端在對手思考時不運算，開啟也不會變強。
+   - `online_moves`: 只保留 Masters 開局庫（前 12 ply）。請關閉 `online_egtb`：領先時它只會走殘局庫的必勝著法，把和棋變成贏棋。
 
 ## 6. 給 Windows `agy` 的建議提示詞
 > 請閱讀 `WINDOWS_SETUP.md`，確認 `models/` 已放好 FP16 模型後，幫我執行 `scripts/bench_openvino.py` 比較 Arc 140V GPU 與 NPU 4.0 速度，並把較快的裝置接上 `draw-chess` 與 `lichess-bot`。

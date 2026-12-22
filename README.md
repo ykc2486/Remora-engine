@@ -1,21 +1,55 @@
 # Draw-Chess (`draw-chess`)
 
-A CPU-only **"relentless draw-seeking & strict draw-forcing"** (`鐵血逼和＋嚴格求和`) chess engine written in Python from scratch, powered by **ONNX Runtime** inference on a pretrained **Lc0** network, an **asymmetric dual-objective search** engine, a standard **UCI** interface (`draw-chess-uci`), automated **Stockfish** sparring benchmarks, and a **Colab T4** distillation/fine-tuning notebook.
+A **draw-seeking** (`鐵血逼和＋嚴格求和`) UCI chess engine. A small policy layer sits on top of a single-threaded, node-budgeted **Stockfish** search and steers every game toward `0.00`. No GPU, no NPU, no model download.
+
+## Measured Results
+
+Draws / games against Stockfish 19 (`scripts/draw_arena.py`, Ryzen AI 9 465, opponents resign when hopeless):
+
+| Opponent | Previous engine (Lc0 `python` backend on CPU + veto) | Stockfish draw core |
+| --- | ---: | ---: |
+| Elo 1350 | 4 / 8 | 14 / 16 |
+| Elo 2000 | 4 / 4 | 16 / 16 |
+| Elo 2800 | 6 / 8 | 15 / 16 |
+| Elo 3190 | not run | 15 / 16 |
+| Full strength, 200k nodes/move | 0 / 4 | 23 / 24 |
+| **Losses, all games** | **6 / 24** | **0 / 88** |
+| **CPU time per move** | **about 2,300 ms** | **83 to 230 ms** |
+| **Install size (Linux)** | **2.4 GB** | **59 MB + Stockfish** |
+
+The 5 undrawn games of the new core are 2 wins (Elo 1350) and 3 that hit the ply limit. The previous engine was not measured on a GPU, where its search is deeper.
 
 ---
 
-## Key Design Principles
+## How It Picks a Move
 
-- **Honest Neural WDL Predictions**: Uses a genuine pretrained Lc0 network (`t1-256x10-distilled-swa-2432500`, WDL + Policy heads) without distorting the Value/WDL head. All draw-seeking behavior lives in the asymmetric search objective.
-- **Strict Terminal & Stack Purity**: Search operates strictly via `push`/`pop` on a single `chess.Board` retaining its full `move_stack`. Only already-occurred terminal states (`is_checkmate()`, `is_stalemate()`, `is_insufficient_material()`, `is_repetition(3)`, `is_fifty_moves()`) are treated as terminal—never `can_claim_threefold_repetition()` or `can_claim_fifty_moves()`.
-- **Asymmetric Search Objective**:
-  - **Opponent** assumes maximum win-seeking play: maximizes $P(\text{opp\_win}) - P(\text{our\_win})$.
-  - **Our side** enforces:
-    1. **Immediate 1-ply draw** if any legal move achieves stalemate, insufficient material, threefold repetition, or the 50-move rule.
-    2. **Balanced / Ahead Zone** ($v_{\text{our}} \ge -\text{DrawThreshold}$): maximizes $P(\text{Draw}) - \lambda \cdot |v_{\text{our}}|$, actively steering even winning positions safely back toward $0.00$ via simplification or repetition while avoiding opponent counter-wins.
-    3. **Clearly Behind Zone** ($v_{\text{our}} < -\text{DrawThreshold}$): prioritizes draw survival with a smooth tie-breaker (win/draw delta + material difference) so flat $P(\text{Draw}) \approx 0$ positions still fight with stubborn captures and counterplay.
-    4. **Root Pruning Protection**: when clearly ahead ($v_{\text{our}} > 0.15$), all legal root moves are retained rather than pruned by the win-oriented Lc0 Policy Head.
-- **CPU-Only `uv` Packaging**: Zero GPU/NPU requirement at inference/search time (`CPUExecutionProvider`).
+```
+ legal moves
+     |
+     v
+ draw available right now? --yes--> play it                         (0 nodes)
+     | no
+     v
+ scan, 40k nodes
+     |
+     +-- worse than -0.08 --> 120k nodes; below -0.40 --> 800k ---> best defence
+     |
+     +-- a repeated position is safe (25k check) -----------------> repeat it
+     |
+     +-- balanced, up to +0.60 -----------------------------------> best move
+     |
+     +-- ahead --> survey all moves (60k), verify (25k each) -----> safe move nearest +0.25
+```
+
+- **Compute follows danger.** Most moves cost one 40k-node search. The large budget is spent only in positions that could be lost.
+- **No steering while balanced.** Playing second-best moves to look drawish loses to strong opponents, so steering starts only once there is an advantage to give back.
+- **Being too far ahead is a failure too.** Opponents resign, so the bot returns material early, and it dodges checkmate unless every other move is below -3.00.
+- **Pondering is idle.** `go ponder` waits for `ponderhit` without searching.
+- **Only draws that already happened count as terminal** (stalemate, insufficient material, threefold, 50 moves), never merely claimable ones.
+
+The policy is in `src/draw_chess/draw_policy.py`; every threshold and node budget is a field of `PolicyConfig`.
+
+The original Lc0 searches remain available as `Backend=python` and `Backend=cpp` (sections 2, 3 and 8). They need the `nn` extra.
 
 ---
 
@@ -37,13 +71,21 @@ cd draw-chess
 uv sync --dev
 ```
 
+### Stockfish (required)
+Download the official release into `.cache/tools/`, or put `stockfish` on `PATH`, or set the `StockfishPath` option:
+
+```bash
+uv run python scripts/benchmark.py --fetch-only
+```
+
 ### Optional Extras
+- **Lc0 backends (ONNX Runtime + CUDA / OpenVINO wheels, about 2.3 GB on Linux)**: `uv sync --dev --extra nn`
 - **Lc0 tooling (`lczerolens`)**: `uv sync --dev --extra lczerolens`
 - **Maia-2 sparring opponent (`maia2` + `torch`)**: `uv sync --dev --extra maia`
 
 ---
 
-## 2. Model Download & `.pb.gz` → `.onnx` Conversion
+## 2. Lc0 Backends Only: Model Download & `.pb.gz` → `.onnx` Conversion
 
 Download the verified Lc0 network (`t1-256x10-distilled-swa-2432500.pb.gz`), verify its SHA-256 checksum, convert to `.onnx` via `lc0 leela2onnx`, inspect the protobuf `InputFormat` and ONNX graph, and generate the `.meta.json` sidecar:
 
@@ -63,7 +105,7 @@ Outputs in `models/` (gitignored):
 
 ---
 
-## 3. FP32 vs INT8 Quantization Evaluation
+## 3. Lc0 Backends Only: FP32 vs INT8 Quantization Evaluation
 
 Evaluate FP32 against dynamic (`QInt8`, `QUInt8`) and static QDQ (`QInt8`) ONNX quantization across a 38-position diverse FEN suite:
 
@@ -107,6 +149,9 @@ uv run draw-chess-uci
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
+| `Backend` | `combo` | `stockfish` (`stockfish` / `python` / `cpp`) | Draw core described above, or one of the Lc0 searches. |
+| `StockfishPath` | `string` | auto-detected | Stockfish binary. `VetoStockfishPath` sets the same value. |
+| `NodeScale` | `spin` | `100` (`10..1000`) | Percent applied to every node budget. Raise for strength, lower for power. |
 | `StrictDrawMode` | `check` | `true` | Enables relentless draw-seeking & 1-ply immediate draw forcing. Set `false` for standard win-maximizing play (`v_our`). |
 | `DrawThreshold` | `string` (float) | `"0.30"` | Lower bound on $v_{\text{our}} = P(\text{our}) - P(\text{opp})$ for Zone 1. Higher values keep seeking draws even when slightly worse; lower values switch earlier to survival tie-breaking. |
 | `LambdaVal` | `string` (float) | `"0.50"` | Penalty $\lambda$ on $\|v_{\text{our}}\|$ in $P(\text{Draw}) - \lambda \cdot \|v_{\text{our}}\|$. Higher values aggressively shed material/advantage to return to `0.00`; lower values prioritize raw $P(\text{Draw})$ over holding `0.00`. |
@@ -114,7 +159,9 @@ uv run draw-chess-uci
 | `ModelPath` | `string` | `models/t1-256x10-distilled-swa-2432500.onnx` | Path to the Lc0 or distilled student `.onnx` model (reads adjacent `.meta.json`). |
 | `SearchAlgorithm` | `combo` | `minimax` (`minimax` / `mcts`) | Selects Policy-guided Selective Asymmetric Minimax or Batched Asymmetric MCTS. |
 
-### Tuning Recommendations
+`DrawThreshold`, `LambdaVal`, `Threads`, `ModelPath`, `SearchAlgorithm` and the `Veto*` options (except the path) affect the Lc0 backends only.
+
+### Tuning Recommendations (Lc0 Backends)
 - **Maximum Fortress / Simplification (`DrawThreshold=0.35`, `LambdaVal=0.70`, `StrictDrawMode=true`)**: Aggressively trades pieces and repeats positions even when clearly ahead.
 - **Balanced Draw-Seeking (`DrawThreshold=0.30`, `LambdaVal=0.50`, `StrictDrawMode=true`)**: Default setting; seeks safe draws without walking into tactical losses.
 - **Standard Play Baseline (`StrictDrawMode=false`)**: Plays to maximize $P(\text{our\_win}) - P(\text{opp\_win})$.
@@ -147,7 +194,19 @@ Point your chess GUI to the `.venv` UCI executable directly (run from the projec
 
 ---
 
-## 6. Automated Benchmarking (`scripts/benchmark.py`)
+## 6. Automated Benchmarking
+
+### `scripts/draw_arena.py`: draw rate against compute
+
+Plays games in parallel from 12 balanced openings, lets opponents resign when hopeless, and reports CPU time per move:
+
+```bash
+uv run python scripts/draw_arena.py --opponents 1350,2000,2800,full:200000 --games 12
+```
+
+`full:200000` is Stockfish at full strength with 200k nodes per move. `--option NAME=VALUE` sets any UCI option of ours.
+
+### `scripts/benchmark.py`
 
 `scripts/benchmark.py` auto-detects local Stockfish (`--stockfish`, `STOCKFISH_PATH`, `PATH`, `.cache/tools/stockfish/`) or automatically downloads & extracts the latest official Stockfish release (`sf_17.1` fallback) from GitHub Releases.
 
@@ -177,7 +236,7 @@ Outputs written to `runs/` (gitignored):
 - `runs/<timestamp>_benchmark.pgn`: Full PGNs (`Result="*"` and `Termination="max_plies"` for unfinished games; `max_plies` timeouts are **never** counted as `draw`).
 - `runs/<timestamp>_summary.md`: Per-tier and aggregate table of `Win`, `Draw`, `Loss`, `Unfinished`, `Draw Rate`, `Non-Loss Rate`, `Avg Plies`, and `Avg Time/Move (ms)`.
 
-### Measured Phase 3 Stockfish 19 Benchmark (`20261220_005806`)
+### Measured Phase 3 Stockfish 19 Benchmark, Lc0 `python` Backend (`20261220_005806`)
 
 Run command: `uv run python scripts/benchmark.py --elos 1350,1500,1700,1900 --games-per-tier 4 --movetime-ms 400 --threads 4`
 - **Opponent**: `Stockfish 19` (`UCI_LimitStrength=True`, supported `UCI_Elo` range `1320..3190`)

@@ -10,25 +10,15 @@ engine:
   name: "draw-chess-uci"
   working_dir: "/home/ykc2486/draw-chess"
   protocol: "uci"
-  ponder: true
+  ponder: false    # The draw core idles on the opponent's time by design
   debug: false
 
   # Passed via UCI `setoption` right after engine startup
   uci_options:
-    ModelPath: "/home/ykc2486/draw-chess/models/t1-256x10-distilled-swa-2432500.fp16.onnx"
-    Threads: 8
+    Backend: "stockfish"    # CPU only, 1 thread. "python"/"cpp" select the Lc0 searches.
+    StockfishPath: "/home/ykc2486/draw-chess/.cache/tools/stockfish/extracted/stockfish/stockfish-linux-x86-64-universal"
+    NodeScale: 100          # Percent of the node budget: raise for strength, lower for power
     StrictDrawMode: true
-    DrawThreshold: "0.30"
-    LambdaVal: "0.50"
-    SearchAlgorithm: "minimax"
-    VetoEnabled: true
-    VetoDepth: 10
-    VetoThresholdCp: 80
-    VetoThreads: 2
-    Backend: "cpp"
-    CppEnginePath: "/home/ykc2486/draw-chess/cpp/build/draw-chess-cpp"
-    Provider: "cuda"
-    BatchSize: 32
     TelemetryLogPath: "/home/ykc2486/draw-chess/runs/engine_games.jsonl"
 
   draw_or_resign:
@@ -51,7 +41,9 @@ engine:
       sort: "games_played"
       min_games: 20
     online_egtb:
-      enabled: true
+      # Keep this off: "best" plays the winning tablebase move and "suggest" only allows
+      # winning moves, so either one turns a drawable endgame into a win.
+      enabled: false
       min_time: 10
       max_time: 10800
       max_pieces: 7
