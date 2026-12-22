@@ -73,3 +73,14 @@ set_tests_properties(bad_network_exit_code bad_network_message PROPERTIES
     ENVIRONMENT "REMORA_NET=${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt")
 set_tests_properties(bad_network_exit_code PROPERTIES WILL_FAIL TRUE)
 set_tests_properties(bad_network_message PROPERTIES PASS_REGULAR_EXPRESSION "cannot use REMORA_NET")
+
+# Self-play data generator and network trainer.
+add_library(remora_train STATIC train/record.cpp train/selfplay.cpp)
+target_link_libraries(remora_train PUBLIC remora_core)
+foreach(name datagen)
+    add_executable(${name} train/${name}.cpp)
+    target_link_libraries(${name} PRIVATE remora_train)
+endforeach()
+add_executable(test_train train/test_train.cpp)
+target_link_libraries(test_train PRIVATE remora_train)
+add_test(NAME train COMMAND test_train)
