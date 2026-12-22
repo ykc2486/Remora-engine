@@ -23,8 +23,7 @@
 
 ## 3. 第一步：快速測試 `OpenVINO (GPU Arc 140V)` vs `NPU 4.0`
 ```powershell
-uv sync
-uv pip install onnxruntime-openvino onnx
+uv sync --extra nn
 uv run --no-sync python scripts/bench_openvino.py --model models/t1-256x10-distilled-swa-2432500.fp16.onnx --devices GPU NPU --batch-sizes 1 16 32
 ```
 - 如果 `NPU` 因動態 batch 失敗，改用靜態 batch 版：

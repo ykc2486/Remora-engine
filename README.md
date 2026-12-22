@@ -80,6 +80,7 @@ uv run python scripts/benchmark.py --fetch-only
 
 ### Optional Extras
 - **Lc0 backends (ONNX Runtime + CUDA / OpenVINO wheels, about 2.3 GB on Linux)**: `uv sync --dev --extra nn`
+  - **Upgrading with `Backend=python` or `cpp` in your config?** Always include `--extra nn`; a plain `uv sync` now removes ONNX Runtime.
 - **Lc0 tooling (`lczerolens`)**: `uv sync --dev --extra lczerolens`
 - **Maia-2 sparring opponent (`maia2` + `torch`)**: `uv sync --dev --extra maia`
 
@@ -161,6 +162,8 @@ uv run draw-chess-uci
 
 `DrawThreshold`, `LambdaVal`, `Threads`, `ModelPath`, `SearchAlgorithm` and the `Veto*` options (except the path) affect the Lc0 backends only.
 
+The Stockfish core treats clock time, `go movetime` and `go nodes` as caps on its own budget. It ignores `go depth`; use `NodeScale` instead.
+
 ### Tuning Recommendations (Lc0 Backends)
 - **Maximum Fortress / Simplification (`DrawThreshold=0.35`, `LambdaVal=0.70`, `StrictDrawMode=true`)**: Aggressively trades pieces and repeats positions even when clearly ahead.
 - **Balanced Draw-Seeking (`DrawThreshold=0.30`, `LambdaVal=0.50`, `StrictDrawMode=true`)**: Default setting; seeks safe draws without walking into tactical losses.
@@ -170,7 +173,7 @@ uv run draw-chess-uci
 
 ## 5. Chess GUI Integration (CuteChess / Arena / Nibbler)
 
-Point your chess GUI to the `.venv` UCI executable directly (run from the project root so the default relative `ModelPath` resolves, or set `ModelPath` to the absolute `.onnx` path in the GUI's UCI options):
+Point your chess GUI to the `.venv` UCI executable directly and set `StockfishPath` to the absolute path of your Stockfish binary. Without it, Stockfish is looked up on `PATH` and in `.cache/tools/` under the working directory, so the engine only starts from the project root:
 
 - **Linux binary**: `/path/to/draw-chess/.venv/bin/draw-chess-uci`
 - **Windows binary**: `C:\path\to\draw-chess\.venv\Scripts\draw-chess-uci.exe`
@@ -180,17 +183,18 @@ Point your chess GUI to the `.venv` UCI executable directly (run from the projec
 2. **Command**: `/path/to/draw-chess/.venv/bin/draw-chess-uci` (or `.exe` on Windows)
 3. **Working Directory**: `/path/to/draw-chess`
 4. **Protocol**: `UCI`
-5. Configure `StrictDrawMode`, `LambdaVal`, `DrawThreshold`, and `Threads` under **Configure**.
+5. Set `StockfishPath` (and `NodeScale` if you like) under **Configure**.
 
 ### Arena Chess GUI
 1. **Engines → Install New Engine** → select `.venv\Scripts\draw-chess-uci.exe` (Windows) or `.venv/bin/draw-chess-uci` (Linux).
 2. Choose **UCI** protocol when prompted.
-3. Open **Engines → Engine 1 → Configure** to adjust `Threads`, `StrictDrawMode`, `LambdaVal`, `DrawThreshold`, and `ModelPath`.
+3. Open **Engines → Engine 1 → Configure** to set `StockfishPath` and adjust `NodeScale`.
 
 ### Nibbler
 1. **Engine → Choose Engine** → select `.venv/bin/draw-chess-uci` (or `.exe` on Windows).
-2. Ensure **Working Directory** / `ModelPath` points to `models/t1-256x10-distilled-swa-2432500.onnx` if launched outside the repo root.
-3. Set custom UCI options via **Engine → Set Option** (e.g., `StrictDrawMode` = `true`, `LambdaVal` = `0.50`).
+2. Set `StockfishPath` via **Engine → Set Option**.
+
+The Lc0 backends also need `Backend`, an absolute `ModelPath`, and optionally `LambdaVal` / `DrawThreshold` / `Threads`.
 
 ---
 
