@@ -62,11 +62,7 @@ def test_node_budget_limits_the_search(analyzer: EngineAnalyzer) -> None:
     assert analyzer.analyse(chess.Board(), 2_000_000)[0].depth > small.depth
 
 
-def test_the_whole_budget_is_counted(analyzer: EngineAnalyzer, request: pytest.FixtureRequest) -> None:
-    if analyzer.kind is REMORA:
-        request.applymarker(
-            pytest.mark.xfail(reason="Remora reports no node count for an unfinished iteration")
-        )
+def test_the_whole_budget_is_counted(analyzer: EngineAnalyzer) -> None:
     analyzer.analyse(chess.Board(), 200_000)
     assert 100_000 <= analyzer.nodes_searched <= 300_000
 
