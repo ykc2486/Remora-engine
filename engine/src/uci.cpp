@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <iostream>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -157,14 +158,15 @@ class Session {
         Limits limits;
         limits.multipv = multipv_;
         bool infinite = false;
-        int64_t clock[2] = {0, 0}, increment[2] = {0, 0}, moves_to_go = 30;
+        std::optional<int64_t> clock[2];
+        int64_t increment[2] = {0, 0}, moves_to_go = 30;
         std::string word;
         while (in >> word) {
             if (word == "nodes") in >> limits.nodes;
             else if (word == "depth") in >> limits.depth;
             else if (word == "movetime") in >> limits.movetime_ms;
-            else if (word == "wtime") in >> clock[WHITE];
-            else if (word == "btime") in >> clock[BLACK];
+            else if (word == "wtime") in >> clock[WHITE].emplace();
+            else if (word == "btime") in >> clock[BLACK].emplace();
             else if (word == "winc") in >> increment[WHITE];
             else if (word == "binc") in >> increment[BLACK];
             else if (word == "movestogo") in >> moves_to_go;
@@ -178,9 +180,10 @@ class Session {
             }
         }
         const Color us = position_.side_to_move();
-        if (clock[us] > 0 && !limits.movetime_ms) {
-            const int64_t share = clock[us] / std::clamp<int64_t>(moves_to_go, 1, 30) + increment[us] * 3 / 4;
-            limits.movetime_ms = std::max<int64_t>(1, std::min(share, clock[us] * 4 / 5 - 20));
+        if (clock[us] && !limits.movetime_ms) {
+            const int64_t left = *clock[us];
+            const int64_t share = left / std::clamp<int64_t>(moves_to_go, 1, 30) + increment[us] * 3 / 4;
+            limits.movetime_ms = std::max<int64_t>(1, std::min(share, left * 4 / 5 - 20));
         }
         searcher_.allow_search();
         worker_ = std::thread([this, limits, infinite] {
