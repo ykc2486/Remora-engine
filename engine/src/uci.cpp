@@ -74,7 +74,7 @@ class Session {
         if (command == "quit") return false;
         if (command == "uci") {
             send("id name Remora\nid author the draw-chess authors\n"
-                 "option name Hash type spin default 16 min 1 max 65536\n"
+                 "option name Hash type spin default 16 min 1 max 4096\n"
                  "option name Threads type spin default 1 min 1 max 1\n"
                  "option name MultiPV type spin default 1 min 1 max 256\n"
                  "option name Clear Hash type button\nuciok");
@@ -123,7 +123,7 @@ class Session {
         } catch (const std::exception&) {
             return send("info string invalid value for option " + name);
         }
-        if (name == "hash") searcher_.set_hash(size_t(std::clamp(number, 1, 65536)));
+        if (name == "hash") searcher_.set_hash(size_t(std::clamp(number, 1, 4096)));
         else if (name == "multipv") multipv_ = std::clamp(number, 1, 256);
     }
 
