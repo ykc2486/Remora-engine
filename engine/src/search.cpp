@@ -598,7 +598,8 @@ std::vector<RootLine> Searcher::search(const Limits& limits, const Callback& on_
         if (aborted_) break;
         collect();
         if (on_iteration) on_iteration(best);
-        if (count == 1 && is_mate_score(best[0].score) && MATE - std::abs(best[0].score) <= depth) break;
+        // Pruning can hide the shortest mate for a while, so look twice as deep before settling for one.
+        if (count == 1 && is_mate_score(best[0].score) && 2 * (MATE - std::abs(best[0].score)) <= depth) break;
     }
     collect();
     return best;
