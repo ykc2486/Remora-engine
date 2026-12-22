@@ -84,17 +84,8 @@ Move MovePicker::next(bool skip_quiets) {
                 stage_ = DONE;
                 return Move();
             }
-            stage_ = KILLER;
-            [[fallthrough]];
-
-        case KILLER: {
             stage_ = GENERATE_QUIETS;
-            const Move killer = hints_->killer;
-            if (!skip_quiets && killer && killer != hash_move_ && !is_noisy(pos_, killer) &&
-                pos_.is_legal(killer))
-                return killer;
             [[fallthrough]];
-        }
 
         case GENERATE_QUIETS:
             if (!skip_quiets) {
@@ -107,7 +98,7 @@ Move MovePicker::next(bool skip_quiets) {
         case QUIETS:
             while (!skip_quiets && index_ < list_.size) {
                 const Move m = pick_best();
-                if (m != hash_move_ && m != hints_->killer) return m;
+                if (m != hash_move_) return m;
             }
             index_ = 0;
             stage_ = BAD_NOISY;

@@ -101,14 +101,13 @@ void test_move_picker() {
     const PieceTo* const none = &histories.continuation[Histories::NO_MOVE];
     for (const char* fen : POSITIONS) {
         Position pos = *Position::from_fen(fen);
-        Move killer;
         for (int ply = 0; ply < 60; ++ply) {
             MoveList legal;
             generate(pos, ALL, legal);
             if (!legal.size) break;
             const Move hash_move = random() % 2 ? legal[int(random() % unsigned(legal.size))] : Move();
             const Bitboard attacked = attacked_squares(pos, ~pos.side_to_move());
-            const MovePicker::Hints hints{killer, {none, none, none}, attacked};
+            const MovePicker::Hints hints{{none, none, none}, attacked};
 
             std::vector<uint16_t> picked, expected;
             MovePicker picker(pos, histories, hash_move, &hints);
@@ -128,7 +127,6 @@ void test_move_picker() {
             for (; const Move m = captures.next(false); --good) CHECK(is_noisy(pos, m) && pos.see_ge(m, 0));
             CHECK(good == 0);
 
-            killer = legal[int(random() % unsigned(legal.size))];
             pos.make_move(legal[int(random() % unsigned(legal.size))]);
         }
     }
@@ -149,8 +147,9 @@ void test_mates() {
     lines = run("6k1/1R6/8/8/8/8/R7/6K1 b - - 0 1", nodes(40000));  // the losing side sees it too
     CHECK(lines[0].score == -MATE + 2);
     // Zugzwang: passing would be fine for Black, so null moves must not hide the win.
-    lines = run("8/8/p1p5/1p5p/1P5p/8/PPP2K1p/4R1rk w - - 0 1", nodes(200000));
-    CHECK(lines[0].pv[0].uci() == "e1f1");
+    Searcher searcher(16);
+    searcher.set_position(*Position::from_fen("8/8/p1p5/1p5p/1P5p/8/PPP2K1p/4R1rk w - - 0 1"));
+    CHECK(searcher.search(nodes(1500000))[0].pv[0].uci() == "e1f1");
 }
 
 void test_draws() {

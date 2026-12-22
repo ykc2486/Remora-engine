@@ -16,7 +16,6 @@ class MovePicker {
    public:
     // Everything known here that helps to rank quiet moves.
     struct Hints {
-        Move killer;
         const PieceTo* replies[3];  // continuation history of the moves 1, 2 and 4 plies ago
         Bitboard attacked;          // squares the opponent attacks
     };
@@ -30,7 +29,7 @@ class MovePicker {
     Move next(bool skip_quiets);
 
    private:
-    enum Stage { HASH, GENERATE_NOISY, GOOD_NOISY, KILLER, GENERATE_QUIETS, QUIETS, BAD_NOISY, DONE };
+    enum Stage { HASH, GENERATE_NOISY, GOOD_NOISY, GENERATE_QUIETS, QUIETS, BAD_NOISY, DONE };
 
     void score_noisy();
     void score_quiet();

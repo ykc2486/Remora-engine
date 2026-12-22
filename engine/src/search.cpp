@@ -93,7 +93,6 @@ void Searcher::set_hash(size_t mb) { table_.resize(mb); }
 void Searcher::new_game() {
     table_.clear();
     histories_->clear();
-    for (Frame& f : frames_) f.killer = Move();
 }
 
 void Searcher::set_position(const Position& root, std::vector<Key> history) {
@@ -231,8 +230,7 @@ int Searcher::quiescence(int alpha, int beta, int ply) {
     Move hash_move = Move::from_raw(known.move);
     if (hash_move && ((!in_check && !is_noisy(pos, hash_move)) || !pos.is_legal(hash_move)))
         hash_move = Move();
-    const MovePicker::Hints hints{Move(),
-                                  {frame(ply - 1).replies, frame(ply - 2).replies, frame(ply - 4).replies},
+    const MovePicker::Hints hints{{frame(ply - 1).replies, frame(ply - 2).replies, frame(ply - 4).replies},
                                   in_check ? attacked_squares(pos, ~pos.side_to_move()) : 0};
     MovePicker picker(pos, *histories_, hash_move, in_check ? &hints : nullptr);
     Move best_move;
@@ -315,7 +313,6 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
     const int previous_eval =
         frame(ply - 2).static_eval != NO_SCORE ? frame(ply - 2).static_eval : frame(ply - 4).static_eval;
     const bool improving = !in_check && (previous_eval == NO_SCORE || here.static_eval > previous_eval);
-    frame(ply + 1).killer = Move();
 
     if (!pv_node && !in_check && !excluded) {
         // Razoring: far behind, so only a capture can help.
@@ -376,8 +373,8 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
     if (depth >= 4 && !hash_move && !excluded && (pv_node || cut_node)) --depth;
 
     const Bitboard attacked = attacked_squares(pos, ~us);
-    const MovePicker::Hints hints{
-        here.killer, {frame(ply - 1).replies, frame(ply - 2).replies, frame(ply - 4).replies}, attacked};
+    const MovePicker::Hints hints{{frame(ply - 1).replies, frame(ply - 2).replies, frame(ply - 4).replies},
+                                  attacked};
     MovePicker picker(pos, *histories_, hash_move, &hints);
     const bool hash_move_noisy = hash_move && is_noisy(pos, hash_move);
 
@@ -440,7 +437,6 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
             if (!improving) reduced_by += 512;
             if (frame(ply + 1).pos.in_check()) reduced_by -= 1024;
             if (hash_move_noisy && quiet) reduced_by += 768;
-            if (m == here.killer) reduced_by -= 1024;
             reduced_by -= history / 12;
             const int reduced = std::clamp(new_depth - reduced_by / 1024, 1, std::max(new_depth, 1));
             score = -search_node(-alpha - 1, -alpha, reduced, ply + 1, true);
@@ -476,7 +472,6 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
         if (is_noisy(pos, best_move)) {
             reward_noisy(best_move, bonus);
         } else {
-            if (best >= beta) here.killer = best_move;
             reward_quiet(ply, attacked, best_move, bonus);
             for (int i = 0; i < quiet_count; ++i) reward_quiet(ply, attacked, quiets[i], -bonus * 7 / 10);
         }
