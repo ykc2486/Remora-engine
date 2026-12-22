@@ -46,7 +46,7 @@ int reduction(bool quiet, int depth, int count) {
 }
 
 // History bonus for a move that proved best in a search of this depth.
-int bonus_for(int depth) { return std::min(200 * depth - 50, 1600); }
+int bonus_for(int depth) { return std::min(280 * depth - 50, 1600); }
 
 // Moves of kings and pieces, found by the way they change the key: spots repetitions one ply early.
 struct ReversibleMoves {
@@ -349,7 +349,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
     }
 
     // ProbCut: a good capture that holds a raised beta in a shallow search will hold beta in a deep one.
-    const int raised_beta = beta + 180;
+    const int raised_beta = beta + 120;
     if (!pv_node && !in_check && !excluded && depth >= 5 && !is_mate_score(beta) &&
         !(known.depth >= depth - 3 && known_score != NO_SCORE && known_score < raised_beta)) {
         MovePicker captures(pos, *histories_, hash_move && is_noisy(pos, hash_move) ? hash_move : Move(),
@@ -364,7 +364,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
             if (aborted_) return 0;
             if (score >= raised_beta) {
                 table_.store(pos.key(), m, to_table(score, ply), raw_eval, depth - 3, LOWER, was_pv);
-                return is_mate_score(score) ? score : score - 180;
+                return is_mate_score(score) ? score : score - 120;
             }
         }
     }
@@ -400,7 +400,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
             const int late_depth = std::max(depth - 1 - reduced_by / 1024, 0);
             if (quiet) {
                 if (count >= (4 + depth * depth) / (improving ? 1 : 2)) skip_quiets = true;
-                if (!in_check && late_depth <= 7 && here.static_eval + 80 + 100 * late_depth <= alpha &&
+                if (!in_check && late_depth <= 7 && here.static_eval + 60 + 100 * late_depth <= alpha &&
                     !pos.gives_check(m)) {
                     skip_quiets = true;
                     continue;
@@ -414,7 +414,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
 
         // Singular extension: look deeper if every other move is clearly worse than the hash move.
         int extension = 0;
-        if (m == hash_move && !excluded && depth >= 6 && known.depth >= depth - 3 &&
+        if (m == hash_move && !excluded && depth >= 5 && known.depth >= depth - 3 &&
             (known.bound() & LOWER) && known_score != NO_SCORE && !is_mate_score(known_score)) {
             const int target = known_score - 2 * depth;
             here.excluded = m;
