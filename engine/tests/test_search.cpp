@@ -101,13 +101,14 @@ void test_move_picker() {
     const PieceTo* const none = &histories.continuation[Histories::NO_MOVE];
     for (const char* fen : POSITIONS) {
         Position pos = *Position::from_fen(fen);
+        Move killer;
         for (int ply = 0; ply < 60; ++ply) {
             MoveList legal;
             generate(pos, ALL, legal);
             if (!legal.size) break;
             const Move hash_move = random() % 2 ? legal[int(random() % unsigned(legal.size))] : Move();
             const Bitboard attacked = attacked_squares(pos, ~pos.side_to_move());
-            const MovePicker::Hints hints{{none, none, none}, attacked};
+            const MovePicker::Hints hints{killer, {none, none, none}, attacked};
 
             std::vector<uint16_t> picked, expected;
             MovePicker picker(pos, histories, hash_move, &hints);
@@ -127,6 +128,7 @@ void test_move_picker() {
             for (; const Move m = captures.next(false); --good) CHECK(is_noisy(pos, m) && pos.see_ge(m, 0));
             CHECK(good == 0);
 
+            killer = legal[int(random() % unsigned(legal.size))];  // often illegal on the next turn
             pos.make_move(legal[int(random() % unsigned(legal.size))]);
         }
     }
@@ -137,7 +139,7 @@ void test_safe_checks_are_not_skipped() {
     const Position pos = *Position::from_fen("7k/8/8/8/8/8/R7/1R4K1 w - - 0 1");
     static const Histories histories;  // too large for some stacks
     const PieceTo* const none = &histories.continuation[Histories::NO_MOVE];
-    const MovePicker::Hints hints{{none, none, none}, attacked_squares(pos, BLACK)};
+    const MovePicker::Hints hints{Move(), {none, none, none}, attacked_squares(pos, BLACK)};
     MovePicker picker(pos, histories, Move(), &hints);
     int checks = 0;
     for (Move m = picker.next(false); m; m = picker.next(true)) checks += pos.gives_check(m) ? 1 : 100;

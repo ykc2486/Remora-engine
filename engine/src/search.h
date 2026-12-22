@@ -62,6 +62,7 @@ class Searcher {
         Position pos;
         Move move;      // being searched from `pos`; none for a null move
         Move excluded;  // left out while testing whether the hash move is the only good one
+        Move killer;    // quiet move that refuted a sibling
         Bitboard attacked = 0;  // squares the opponent attacks, once moves are being searched
         int static_eval = NO_SCORE;
         int reversible = 0;          // how many plies back a repetition can lie
