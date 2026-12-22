@@ -24,15 +24,17 @@ int usage() {
     std::fprintf(stderr,
                  "usage: trainer train|resume OUT.rnn DATA... [options]\n"
                  "       trainer eval NET.rnn FEN...\n"
-                 "options: --hidden N (256; a multiple of 32)  --buckets N (4; or 1, 8)\n"
+                 "options: --hidden N (256; a multiple of 32)  --buckets N (1; or 4, 8)\n"
                  "         --outputs N (8; at most 32)  --epochs N (20)  --batch N (16384)\n"
-                 "         --rate X (0.001)  --result-weight X (0.3)  --threads N (1)\n");
+                 "         --rate X (0.001)  --result-weight X (0.6)  --threads N (1)\n");
     return 2;
 }
 
 struct Options {
-    int hidden = 256, buckets = 4, outputs = 8, epochs = 20, batch = 16384, threads = 1;
-    double rate = 0.001, result_weight = 0.3;
+    int hidden = 256, buckets = 1, outputs = 8, epochs = 20, batch = 16384, threads = 1;
+    double rate = 0.001;
+    // On 24 million handcrafted-evaluation positions, 0.6 to 0.8 predicted unseen results best.
+    double result_weight = 0.6;
 
     bool set(const std::string& name, const std::string& text) {
         const auto parse = [&](auto& value) {
