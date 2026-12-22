@@ -194,7 +194,7 @@ int Searcher::quiescence(int alpha, int beta, int ply) {
     if (out_of_budget()) return 0;
     const Position& pos = frame(ply).pos;
     const bool pv_node = beta - alpha > 1, in_check = pos.in_check();
-    if (pv_node) lines_[size_t(ply)].size = 0;
+    lines_[size_t(ply)].size = 0;
     seldepth_ = std::max(seldepth_, ply);
 
     if (is_draw(ply)) return DRAW;
@@ -250,9 +250,9 @@ int Searcher::quiescence(int alpha, int beta, int ply) {
         best = score;
         if (score <= alpha) continue;
         best_move = m;
+        if (pv_node) extend_line(ply, m);
         if (score >= beta) break;
         alpha = score;
-        extend_line(ply, m);  // only a wide window gets here
     }
     table_.store(pos.key(), best_move, to_table(best, ply), raw_eval, 0, best >= beta ? LOWER : UPPER,
                  known.was_pv());
@@ -268,7 +268,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
     const Color us = pos.side_to_move();
     const Move excluded = here.excluded;
     const bool pv_node = beta - alpha > 1, in_check = pos.in_check();
-    if (pv_node) lines_[size_t(ply)].size = 0;
+    lines_[size_t(ply)].size = 0;
     seldepth_ = std::max(seldepth_, ply);
 
     bool can_draw = false;
@@ -315,7 +315,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
         // Razoring: far behind, so only a capture can help.
         if (depth <= 3 && eval + 250 + 200 * depth * depth <= alpha) {
             const int score = quiescence(alpha, alpha + 1, ply);
-            if (score <= alpha) return score;
+            if (aborted_ || score <= alpha) return score;
         }
 
         // Reverse futility: far enough ahead that some move will hold beta.
@@ -429,9 +429,9 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
             best = score;
             if (score > alpha) {
                 best_move = m;
+                if (pv_node) extend_line(ply, m);  // even on a cutoff: beta may be tighter here than above
                 if (score >= beta) break;
                 alpha = score;
-                extend_line(ply, m);  // only a wide window gets here
             }
         }
         if (m == best_move) continue;

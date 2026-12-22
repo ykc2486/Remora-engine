@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cstdlib>
+#include <iterator>
 #include <new>
 #include <random>
 #include <thread>
@@ -252,6 +253,41 @@ void test_interrupted_iterations() {
     CHECK(improved > 50);
 }
 
+// Every line must be playable and must end in the mate it promises, whatever the search goes through.
+void test_lines_are_sound() {
+    std::mt19937 random(1);
+    Searcher searcher(1);
+    for (int game = 0; game < 1500; ++game) {
+        Position pos = *Position::from_fen(POSITIONS[random() % std::size(POSITIONS)]);
+        std::vector<Key> history;
+        for (int left = int(random() % 100); left > 0; --left) {
+            MoveList legal;
+            generate(pos, ALL, legal);
+            if (!legal.size) break;
+            history.push_back(pos.key());
+            pos.make_move(legal[int(random() % unsigned(legal.size))]);
+        }
+        searcher.set_position(pos, history);
+        const uint64_t budget = 1 + random() % 2000;
+        for (const RootLine& line : searcher.search(nodes(budget, random() % 2 ? 256 : 1))) {
+            Position end = pos;
+            bool legal = true;
+            for (Move m : line.pv) {
+                legal = legal && end.is_legal(m);
+                if (legal) end.make_move(m);
+            }
+            CHECK(legal);
+            if (!is_mate_score(line.score)) continue;
+            const int plies = MATE - std::abs(line.score);
+            CHECK(int(line.pv.size()) <= plies);
+            MoveList replies;
+            generate(end, ALL, replies);
+            if (int(line.pv.size()) == plies) CHECK(end.in_check() && !replies.size);
+        }
+        CHECK(searcher.nodes() <= budget);
+    }
+}
+
 void test_no_allocation_per_node() {
     Searcher searcher(1);
     const auto cost = [&](uint64_t budget) {
@@ -328,6 +364,7 @@ int main() {
     test_fifty_move_rule();
     test_limits();
     test_interrupted_iterations();
+    test_lines_are_sound();
     test_no_allocation_per_node();
     test_multipv_and_root_moves();
     test_survey_sees_mates();
