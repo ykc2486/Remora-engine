@@ -67,6 +67,7 @@ class Searcher {
         int static_eval = NO_SCORE;
         int reversible = 0;          // how many plies back a repetition can lie
         PieceTo* replies = nullptr;  // continuation history of `move`
+        int16_t* line_correction = nullptr;  // evaluation error after the last two moves; may be null
     };
     struct Line {
         int size = 0;
@@ -82,7 +83,7 @@ class Searcher {
     bool out_of_budget();
     bool is_draw(int ply) const;
     bool can_repeat(int ply) const;
-    int corrected(const Position& pos, int eval) const;
+    int corrected(int ply, int eval) const;
     void reward_quiet(int ply, Bitboard attacked, Move m, int bonus);
     void extend_line(int ply, Move m);
 

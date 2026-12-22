@@ -29,6 +29,7 @@ struct Histories {
     PieceTo continuation[NO_MOVE + 1];   // an earlier move's piece and target, then this move's
     int16_t pawn_correction[2][CORRECTION_SIZE];
     int16_t nonpawn_correction[2][2][CORRECTION_SIZE];  // side to move, whose pieces
+    PieceTo line_correction[NO_MOVE];                   // the last two moves, like continuation
 
     Histories() { clear(); }
     void clear() { std::memset(static_cast<void*>(this), 0, sizeof(*this)); }
@@ -40,15 +41,17 @@ struct Histories {
     }
 
     // Average error of the static evaluation in similar positions, in centipawns.
-    int correction(const Position& pos) const {
+    // `line` is the entry for the last two moves, or null.
+    int correction(const Position& pos, const int16_t* line) const {
         const Color us = pos.side_to_move();
-        return (pawn_correction[us][pos.pawn_key() % CORRECTION_SIZE] +
-                nonpawn_correction[us][WHITE][pos.nonpawn_key(WHITE) % CORRECTION_SIZE] +
-                nonpawn_correction[us][BLACK][pos.nonpawn_key(BLACK) % CORRECTION_SIZE]) /
-               16;
+        const int sum = pawn_correction[us][pos.pawn_key() % CORRECTION_SIZE] +
+                        nonpawn_correction[us][WHITE][pos.nonpawn_key(WHITE) % CORRECTION_SIZE] +
+                        nonpawn_correction[us][BLACK][pos.nonpawn_key(BLACK) % CORRECTION_SIZE] +
+                        (line ? *line : 0);
+        return sum / 16;
     }
 
-    void learn_correction(const Position& pos, int error, int depth) {
+    void learn_correction(const Position& pos, int16_t* line, int error, int depth) {
         const Color us = pos.side_to_move();
         const int bonus = std::clamp(error * depth / 8, -CORRECTION_LIMIT / 4, CORRECTION_LIMIT / 4);
         reinforce<CORRECTION_LIMIT>(pawn_correction[us][pos.pawn_key() % CORRECTION_SIZE], bonus);
@@ -56,6 +59,7 @@ struct Histories {
             const size_t slot = pos.nonpawn_key(c) % CORRECTION_SIZE;
             reinforce<CORRECTION_LIMIT>(nonpawn_correction[us][c][slot], bonus);
         }
+        if (line) reinforce<CORRECTION_LIMIT>(*line, bonus);
     }
 };
 

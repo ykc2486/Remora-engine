@@ -150,9 +150,11 @@ bool Searcher::can_repeat(int ply) const {
     return false;
 }
 
-int Searcher::corrected(const Position& pos, int eval) const {
+int Searcher::corrected(int ply, int eval) const {
+    const Frame& here = frame(ply);
     // Fade towards a draw as the fifty-move rule approaches.
-    eval = eval * (200 - std::min(pos.rule50(), 100)) / 200 + histories_->correction(pos);
+    eval = eval * (200 - std::min(here.pos.rule50(), 100)) / 200;
+    eval += histories_->correction(here.pos, here.line_correction);
     return std::clamp(eval, -MAX_EVAL, MAX_EVAL);
 }
 
@@ -162,9 +164,15 @@ void Searcher::enter(int ply, Move m) {
     ++nodes_;
     here.move = m;
     next.pos = here.pos;
+    next.line_correction = nullptr;
     if (m) {
         evaluator_.push(here.pos, m);
-        here.replies = &histories_->continuation[Histories::row(here.pos.piece_on(m.from()), m.to())];
+        const Piece piece = here.pos.piece_on(m.from());
+        here.replies = &histories_->continuation[Histories::row(piece, m.to())];
+        if (const Move last = frame(ply - 1).move) {
+            const int row = Histories::row(here.pos.piece_on(last.to()), last.to());
+            next.line_correction = &histories_->line_correction[row][piece][m.to()];
+        }
         next.pos.make_move(m);
         next.reversible = next.pos.rule50() ? here.reversible + 1 : 0;
     } else {
@@ -201,7 +209,7 @@ int Searcher::quiescence(int alpha, int beta, int ply) {
     seldepth_ = std::max(seldepth_, ply);
 
     if (is_draw(ply)) return DRAW;
-    if (ply >= MAX_PLY - 1) return in_check ? DRAW : corrected(pos, evaluator_.evaluate(pos));
+    if (ply >= MAX_PLY - 1) return in_check ? DRAW : corrected(ply, evaluator_.evaluate(pos));
     const bool can_draw = alpha < DRAW && can_repeat(ply);
     if (can_draw) {
         alpha = DRAW;
@@ -216,7 +224,7 @@ int Searcher::quiescence(int alpha, int beta, int ply) {
     int raw_eval = NO_SCORE, best = -MATE + ply, futility = 0;
     if (!in_check) {
         raw_eval = known.eval != NO_SCORE ? known.eval : evaluator_.evaluate(pos);
-        best = corrected(pos, raw_eval);
+        best = corrected(ply, raw_eval);
         if (known_score != NO_SCORE && !is_mate_score(known_score) &&
             settles(known.bound(), known_score, best + 1))
             best = known_score;
@@ -277,7 +285,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
     bool can_draw = false;
     if (!excluded) {
         if (is_draw(ply)) return DRAW;
-        if (ply >= MAX_PLY - 1) return in_check ? DRAW : corrected(pos, evaluator_.evaluate(pos));
+        if (ply >= MAX_PLY - 1) return in_check ? DRAW : corrected(ply, evaluator_.evaluate(pos));
         can_draw = alpha < DRAW && can_repeat(ply);
         if (can_draw) {
             alpha = DRAW;
@@ -309,7 +317,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
         eval = here.static_eval;
     } else {
         raw_eval = known.eval != NO_SCORE ? known.eval : evaluator_.evaluate(pos);
-        eval = here.static_eval = corrected(pos, raw_eval);
+        eval = here.static_eval = corrected(ply, raw_eval);
         if (known_score != NO_SCORE && settles(known.bound(), known_score, eval + 1)) eval = known_score;
     }
     const int previous_eval =
@@ -503,7 +511,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
         const Bound bound = best >= beta ? LOWER : best > original_alpha ? EXACT : UPPER;
         if (!in_check && !(best_move && is_noisy(pos, best_move)) && !is_mate_score(best) &&
             settles(bound, best, here.static_eval + 1))
-            histories_->learn_correction(pos, best - here.static_eval, depth);
+            histories_->learn_correction(pos, here.line_correction, best - here.static_eval, depth);
         table_.store(pos.key(), best_move, to_table(best, ply), raw_eval, depth, bound, was_pv);
     }
     return can_draw ? std::max(best, DRAW) : best;
@@ -581,7 +589,7 @@ std::vector<RootLine> Searcher::search(const Limits& limits, const Callback& on_
     Frame& root = frame(0);
     root.pos = root_;
     root.attacked = attacked_squares(root_, ~root_.side_to_move());
-    root.static_eval = root_.in_check() ? NO_SCORE : corrected(root_, root_eval);
+    root.static_eval = root_.in_check() ? NO_SCORE : corrected(0, root_eval);
     root.reversible = std::min(root_.rule50(), int(game_length_));
     keys_.resize(game_length_ + MAX_PLY + 1);
     keys_[game_length_] = root_.key();
