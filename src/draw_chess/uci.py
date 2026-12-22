@@ -14,7 +14,9 @@ from typing import TextIO
 
 import chess
 
+from draw_chess.analyzer import StockfishAnalyzer
 from draw_chess.cpp_bridge import CppUCIBridge
+from draw_chess.draw_policy import DrawPolicy, PolicyConfig
 from draw_chess.evaluator import Lc0OnnxEvaluator
 from draw_chess.search import (
     SearchConfig,
@@ -71,7 +73,9 @@ class UCISession:
         self.veto_stockfish_path: str = ""
         self._veto: StockfishVeto | None = None
 
-        self.backend: str = "python"  # "python" (default for tests) or "cpp"
+        self.backend: str = "stockfish"  # or the Lc0 searches: "python" / "cpp"
+        self.node_scale: int = 100  # percent of the default node budgets
+        self._analyzer: StockfishAnalyzer | None = None
         self.cpp_engine_path: str = "cpp/build/draw-chess-cpp"
         self.provider: str = "openvino_gpu" if sys.platform == "win32" else "cuda"
         self.batch_size: int = 16 if sys.platform == "win32" else 32
@@ -156,6 +160,15 @@ class UCISession:
             self._engine.config = search_cfg
         return self._engine
 
+    def _ensure_analyzer(self) -> StockfishAnalyzer:
+        path = self.veto_stockfish_path or None
+        if self._analyzer is None or self._analyzer.path != path:
+            if self._analyzer is not None:
+                self._analyzer.close()
+            self._analyzer = StockfishAnalyzer(path)
+        self._analyzer.start()
+        return self._analyzer
+
     def _stop_active_search(self) -> None:
         active = self._active
         if active is None:
@@ -215,7 +228,14 @@ class UCISession:
             f"option name VetoStockfishPath type string default {self.veto_stockfish_path}"
         )
         self._send(
-            f"option name Backend type combo default {self.backend} var python var cpp"
+            f"option name Backend type combo default {self.backend} "
+            "var stockfish var python var cpp"
+        )
+        self._send(
+            f"option name StockfishPath type string default {self.veto_stockfish_path}"
+        )
+        self._send(
+            f"option name NodeScale type spin default {self.node_scale} min 10 max 1000"
         )
         self._send(
             f"option name CppEnginePath type string default {self.cpp_engine_path}"
@@ -262,7 +282,9 @@ class UCISession:
             logger.exception("Failed to write telemetry record")
 
     def _handle_isready(self) -> None:
-        if self.backend == "cpp":
+        if self.backend == "stockfish":
+            self._ensure_analyzer()
+        elif self.backend == "cpp":
             self._ensure_cpp_bridge()
         else:
             self._ensure_evaluator()
@@ -316,14 +338,16 @@ class UCISession:
                 self.veto_threshold_cp = max(25, min(1000, int(opt_val)))
             elif opt_name == "vetothreads":
                 self.veto_threads = max(1, min(8, int(opt_val)))
-            elif opt_name == "vetostockfishpath":
+            elif opt_name in ("stockfishpath", "vetostockfishpath"):
                 self.veto_stockfish_path = opt_val
             elif opt_name == "backend":
                 bval = opt_val.lower()
-                if bval in ("python", "cpp"):
+                if bval in ("stockfish", "python", "cpp"):
                     self.backend = bval
                 else:
                     logger.warning("Unknown Backend value: %s", opt_val)
+            elif opt_name == "nodescale":
+                self.node_scale = max(10, min(1000, int(opt_val)))
             elif opt_name == "cppenginepath":
                 if opt_val:
                     self.cpp_engine_path = opt_val
@@ -359,6 +383,8 @@ class UCISession:
         self._stop_active_search()
         self.board = chess.Board()
         self._time_manager.reset()
+        if self._analyzer is not None:
+            self._analyzer.new_game()
         if self._engine is not None:
             self._engine.clear_cache()
         if self._cpp_bridge is not None:
@@ -494,6 +520,7 @@ class UCISession:
             return
 
         search_cfg, time_decision, is_ponder = self._compute_go_config(tokens)
+        infinite = "infinite" in tokens
         board_snapshot = self.board.copy(stack=True)
         prev_eval_cp = self._time_manager.prev_eval_cp
         active = _ActiveSearch(fallback_move=legal[0], is_ponder=is_ponder)
@@ -507,9 +534,39 @@ class UCISession:
             nodes = 0
             root_gap: float | None = None
             immediate_draw = False
+            stage: str | None = None
             veto_info: dict | None = None
             try:
-                if self.backend == "cpp":
+                if self.backend == "stockfish":
+                    # Pondering would only burn power, so wait for the hit before searching.
+                    active.ponder_release.wait()
+                    if active.stopped_before_hit:
+                        return
+                    policy = DrawPolicy(
+                        self._ensure_analyzer(),
+                        PolicyConfig(
+                            strict_draw=search_cfg.strict_draw_mode,
+                            node_scale=self.node_scale / 100.0,
+                        ),
+                    )
+                    decision = policy.choose(
+                        board_snapshot,
+                        movetime_ms=search_cfg.movetime_ms,
+                        max_nodes=search_cfg.max_nodes,
+                        stop_event=active.stop_event,
+                    )
+                    best_mv = decision.move
+                    eval_cp = decision.cp
+                    depth = decision.depth
+                    nodes = decision.nodes
+                    stage = decision.stage
+                    immediate_draw = decision.immediate_draw
+                    self._send(
+                        f"info depth {depth} nodes {nodes} score cp {eval_cp} pv {best_mv.uci()}"
+                    )
+                    if infinite:
+                        active.stop_event.wait()
+                elif self.backend == "cpp":
                     bridge = self._ensure_cpp_bridge()
                     cres = bridge.search(
                         board_snapshot,
@@ -550,7 +607,12 @@ class UCISession:
                 if active.stopped_before_hit:
                     return
 
-                if self.veto_enabled and not active.stop_event.is_set():
+                # The stockfish backend already verifies its own moves.
+                if (
+                    self.veto_enabled
+                    and self.backend != "stockfish"
+                    and not active.stop_event.is_set()
+                ):
                     if self._veto is None:
                         self._veto = StockfishVeto(
                             self.veto_stockfish_path or None,
@@ -608,6 +670,7 @@ class UCISession:
                         "eval_cp": eval_cp,
                         "depth": depth,
                         "nodes": nodes,
+                        "stage": stage,
                         "root_gap": root_gap,
                         "alloc_ms": search_cfg.movetime_ms,
                         "time_regime": time_decision.regime if time_decision else "fixed",
@@ -650,13 +713,7 @@ class UCISession:
         elif cmd == "stop":
             self._stop_active_search()
         elif cmd == "quit":
-            self._stop_active_search()
-            if self._veto is not None:
-                self._veto.close()
-                self._veto = None
-            if self._cpp_bridge is not None:
-                self._cpp_bridge.close()
-                self._cpp_bridge = None
+            self._shutdown()
             return False
         else:
             logger.debug("Ignoring unknown UCI command: %s", line)
@@ -666,8 +723,21 @@ class UCISession:
         stream = inp if inp is not None else sys.stdin
         for raw in stream:
             if not self.process_line(raw):
-                break
+                return
+        self._shutdown()
+
+    def _shutdown(self) -> None:
+        """Stop searching and close every engine subprocess."""
         self._stop_active_search()
+        if self._analyzer is not None:
+            self._analyzer.close()
+            self._analyzer = None
+        if self._veto is not None:
+            self._veto.close()
+            self._veto = None
+        if self._cpp_bridge is not None:
+            self._cpp_bridge.close()
+            self._cpp_bridge = None
 
 
 def _configure_logging(log_file: str | None) -> None:

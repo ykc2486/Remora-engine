@@ -7,11 +7,10 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol, Sequence
+from typing import TYPE_CHECKING, Protocol, Sequence
 
 import chess
 import numpy as np
-import onnxruntime as ort
 
 from draw_chess.encoding import (
     POLICY_SIZE,
@@ -21,6 +20,10 @@ from draw_chess.encoding import (
 )
 
 _DLL_DIR_HANDLES: list[object] = []
+
+
+if TYPE_CHECKING:
+    import onnxruntime as ort
 
 
 def _ensure_openvino_dlls_loaded() -> Path | None:
@@ -196,6 +199,14 @@ class Lc0OnnxEvaluator:
             self.input_format = InputFormat(int(meta["input_format"]))
         else:
             self.input_format = InputFormat.INPUT_CLASSICAL_112_PLANE
+
+        # Imported here so the default Stockfish backend never pays for a neural runtime.
+        try:
+            import onnxruntime as ort
+        except ImportError as exc:
+            raise ImportError(
+                "The Lc0 backends need ONNX Runtime. Install it with `uv sync --extra nn`."
+            ) from exc
 
         sess_opts = ort.SessionOptions()
         sess_opts.intra_op_num_threads = self.num_threads
