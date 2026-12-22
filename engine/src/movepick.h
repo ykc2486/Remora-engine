@@ -25,7 +25,8 @@ class MovePicker {
         : pos_(pos), histories_(histories), hash_move_(hash_move), hints_(hints),
           stage_(hash_move ? HASH : GENERATE_NOISY) {}
 
-    // No move once exhausted. With `skip_quiets`, quiet moves that are still to come are left out.
+    // No move once exhausted. With `skip_quiets`, the quiet moves still to come are left out, except
+    // for safe checks.
     Move next(bool skip_quiets);
 
    private:

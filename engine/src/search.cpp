@@ -447,7 +447,8 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
                 full_search = reduced < verify_depth;
             }
         }
-        if (full_search && !aborted_) score = -search_node(-alpha - 1, -alpha, verify_depth, ply + 1, !cut_node);
+        if (full_search && !aborted_)
+            score = -search_node(-alpha - 1, -alpha, verify_depth, ply + 1, !cut_node);
         if (pv_node && !aborted_ && (count == 1 || score > alpha))
             score = -search_node(-beta, -alpha, new_depth, ply + 1, false);
         leave();
@@ -599,7 +600,8 @@ std::vector<RootLine> Searcher::search(const Limits& limits, const Callback& on_
         collect();
         if (on_iteration) on_iteration(best);
         // Pruning can hide the shortest mate for a while, so look twice as deep before settling for one.
-        if (count == 1 && is_mate_score(best[0].score) && 2 * (MATE - std::abs(best[0].score)) <= depth) break;
+        const int score = best[0].score;
+        if (count == 1 && is_mate_score(score) && 2 * (MATE - std::abs(score)) <= depth) break;
     }
     collect();
     return best;

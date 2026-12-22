@@ -6,6 +6,7 @@ namespace remora {
 
 namespace {
 constexpr int VICTIM_VALUE[7] = {100, 320, 330, 500, 950, 0, 0};
+constexpr int SKIPPABLE = 2 * HISTORY_LIMIT;  // safe checks and a few outstanding moves score higher
 }
 
 Bitboard attacked_squares(const Position& pos, Color c) {
@@ -47,7 +48,8 @@ void MovePicker::score_quiet() {
         const Piece piece = pos_.piece_on(m.from());
         score_[i] = 2 * quiet[Histories::danger(hints_->attacked, m)][m.from_to()];
         for (const PieceTo* reply : hints_->replies) score_[i] += (*reply)[piece][m.to()];
-        if (checks[type_of(piece)] & bb(m.to())) score_[i] += HISTORY_LIMIT;  // or pruning may hide a mate
+        // Checks that lose nothing come first, so that pruning does not hide a mate.
+        if (checks[type_of(piece)] & bb(m.to())) score_[i] += (pos_.see_ge(m, 0) ? 8 : 1) * HISTORY_LIMIT;
     }
 }
 
@@ -96,8 +98,9 @@ Move MovePicker::next(bool skip_quiets) {
             [[fallthrough]];
 
         case QUIETS:
-            while (!skip_quiets && index_ < list_.size) {
+            while (index_ < list_.size) {
                 const Move m = pick_best();
+                if (skip_quiets && score_[index_ - 1] < SKIPPABLE) break;
                 if (m != hash_move_) return m;
             }
             index_ = 0;

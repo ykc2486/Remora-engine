@@ -132,6 +132,18 @@ void test_move_picker() {
     }
 }
 
+// Once late quiet moves are skipped, safe checks must still come out: any of them may be mate.
+void test_safe_checks_are_not_skipped() {
+    const Position pos = *Position::from_fen("7k/8/8/8/8/8/R7/1R4K1 w - - 0 1");
+    const Histories histories;
+    const PieceTo* const none = &histories.continuation[Histories::NO_MOVE];
+    const MovePicker::Hints hints{{none, none, none}, attacked_squares(pos, BLACK)};
+    MovePicker picker(pos, histories, Move(), &hints);
+    int checks = 0;
+    for (Move m = picker.next(false); m; m = picker.next(true)) checks += pos.gives_check(m) ? 1 : 100;
+    CHECK(checks == 3);  // a2a8, a2h2 and b1b8
+}
+
 void test_mates() {
     auto lines = run("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1", nodes(20000));
     CHECK(lines[0].pv[0].uci() == "a1a8");
@@ -363,6 +375,7 @@ void test_determinism() {
 int main() {
     test_hash_table();
     test_move_picker();
+    test_safe_checks_are_not_skipped();
     test_mates();
     test_draws();
     test_repetition();
