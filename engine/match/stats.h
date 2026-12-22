@@ -22,6 +22,8 @@ inline double elo_from_score(double score) {
     return -400 * std::log10(1 / score - 1);
 }
 
+inline int pairs(const Penta& penta) { return penta[0] + penta[1] + penta[2] + penta[3] + penta[4]; }
+
 struct Moments {
     double pairs = 0, mean = 0.5, variance = 0;  // of the per-game score of a pair, 0..1
 };
@@ -51,7 +53,10 @@ inline Estimate estimate(const Penta& penta) {
     const Moments m = moments(penta);
     if (m.pairs == 0) return {};
     const double error = 1.959964 * std::sqrt(m.variance / m.pairs);
-    return {elo_from_score(m.mean), (elo_from_score(m.mean + error) - elo_from_score(m.mean - error)) / 2};
+    const double low = elo_from_score(m.mean - error), high = elo_from_score(m.mean + error);
+    Estimate e{elo_from_score(m.mean)};
+    if (std::isfinite(low) && std::isfinite(high)) e.margin = (high - low) / 2;
+    return e;
 }
 
 // Log-likelihood ratio of H1 (elo1) against H0 (elo0), normal approximation.
@@ -64,9 +69,7 @@ inline double llr(const Penta& penta, double elo0, double elo1) {
 
 // +1: accept H1, -1: accept H0, 0: undecided.
 inline int sprt_verdict(const Penta& penta, double elo0, double elo1) {
-    int pairs = 0;
-    for (int n : penta) pairs += n;
-    if (pairs < SPRT_MIN_PAIRS) return 0;
+    if (pairs(penta) < SPRT_MIN_PAIRS) return 0;
     const double value = llr(penta, elo0, elo1);
     return value >= SPRT_BOUND ? 1 : value <= -SPRT_BOUND ? -1 : 0;
 }

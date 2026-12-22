@@ -30,6 +30,8 @@ void test_statistics() {
     // Symmetric: mean 0.5, variance 0.075, standard error 0.086603, 0.5 + 1.96 se = 0.669741.
     CHECK(close_to(estimate({1, 2, 4, 2, 1}).elo, 0));
     CHECK(std::abs(estimate({1, 2, 4, 2, 1}).margin - 122.8) < 0.1);
+    CHECK(std::isfinite(estimate({0, 0, 0, 10, 10}).margin));
+    CHECK(std::isinf(estimate({0, 0, 0, 0, 20}).margin));
     CHECK(close_to(SPRT_BOUND, 2.944439));
     CHECK(sprt_verdict({0, 0, 0, 0, 100}, 0, 10) == 1);
     CHECK(sprt_verdict({100, 0, 0, 0, 0}, 0, 10) == -1);

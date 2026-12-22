@@ -42,7 +42,7 @@ SETTINGS:
 options:
   --games N           at most N games, rounded up to pairs (400)
   --concurrency N     games in parallel (1)
-  --sprt ELO0 ELO1    stop as soon as H0 or H1 is accepted (alpha = beta = 0.05)
+  --sprt ELO0 ELO1    stop as soon as H0 or H1 is accepted (alpha = beta = 0.05, at least 16 pairs)
   --seed N            seed of the random openings (1)
   --random-plies N    random moves from the start position (8)
   --balance-nodes N   engine A judges each random opening with N nodes, 0: take all (5000)
@@ -183,7 +183,9 @@ int main(int argc, char** argv) {
     struct sigaction action = {};
     action.sa_handler = on_signal;
     action.sa_flags = SA_RESTART;
-    for (int signal : {SIGINT, SIGTERM, SIGHUP}) sigaction(signal, &action, nullptr);
+    sigaction(SIGINT, &action, nullptr);
+    sigaction(SIGTERM, &action, nullptr);
+    if (signal(SIGHUP, SIG_IGN) != SIG_IGN) sigaction(SIGHUP, &action, nullptr);  // leave nohup alone
     signal(SIGPIPE, SIG_IGN);
 
     const Summary summary = run_match(config, stop[0], stop[1]);

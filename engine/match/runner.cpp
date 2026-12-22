@@ -234,7 +234,7 @@ class Worker {
         if (s.verdict || (config_.report_every > 0 && played % config_.report_every == 0)) {
             std::printf("games %d: +%d =%d -%d, %s", played, s.wins, s.draws, s.losses,
                         elo_text(s.penta).c_str());
-            if (config_.sprt)
+            if (config_.sprt && pairs(s.penta) >= SPRT_MIN_PAIRS)
                 std::printf(", LLR %.2f (%.2f, %.2f)", llr(s.penta, config_.elo0, config_.elo1), -SPRT_BOUND,
                             SPRT_BOUND);
             std::printf("\n");
