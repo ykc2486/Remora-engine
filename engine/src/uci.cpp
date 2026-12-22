@@ -185,6 +185,8 @@ class Session {
         searcher_.allow_search();
         worker_ = std::thread([this, limits, infinite] {
             const auto lines = searcher_.search(limits, [this](const std::vector<RootLine>& found) { report(found); });
+            // A limit usually cuts an iteration short: report what the move is based on and the real totals.
+            if (!lines.empty()) report(lines);
             if (infinite) searcher_.wait_for_stop();
             send("bestmove " + (lines.empty() ? "(none)" : lines[0].pv[0].uci()));
         });
