@@ -97,7 +97,7 @@ void test_hash_table() {
 
 void test_move_picker() {
     std::mt19937 random(7);
-    const Histories histories;
+    static const Histories histories;  // too large for some stacks
     const PieceTo* const none = &histories.continuation[Histories::NO_MOVE];
     for (const char* fen : POSITIONS) {
         Position pos = *Position::from_fen(fen);
@@ -135,7 +135,7 @@ void test_move_picker() {
 // Once late quiet moves are skipped, safe checks must still come out: any of them may be mate.
 void test_safe_checks_are_not_skipped() {
     const Position pos = *Position::from_fen("7k/8/8/8/8/8/R7/1R4K1 w - - 0 1");
-    const Histories histories;
+    static const Histories histories;  // too large for some stacks
     const PieceTo* const none = &histories.continuation[Histories::NO_MOVE];
     const MovePicker::Hints hints{{none, none, none}, attacked_squares(pos, BLACK)};
     MovePicker picker(pos, histories, Move(), &hints);
