@@ -7,11 +7,12 @@
 
 #include "vec.h"
 
-namespace remora {
+namespace remora::train {
 
 namespace {
 
 constexpr char MAGIC[8] = {'R', 'M', 'R', 'A', 'C', 'K', 'P', '1'};
+static_assert(MAX_OUTPUTS <= Model::TILE);  // the output biases share one row
 
 float sigmoid(float x) { return 1.0f / (1.0f + std::exp(-x)); }
 
@@ -33,12 +34,15 @@ Model::Model(int hidden, int buckets, int outputs)
     for (int tile = 0; tile < tiles(); ++tile) {
         Row* rows = &unrounded_[size_t(tile) * rows_];
         for (size_t r = 0; r < rows_; ++r)
-            for (float& w : rows[r].v)
-                w = r < bias_row()    ? uniform(0.1f)
-                    : r == bias_row() ? 0.25f
-                                      : uniform(1 / std::sqrt(float(hidden)));
+            for (float& w : rows[r].v) w = uniform(r < bias_row() ? 0.1f : 1 / std::sqrt(float(hidden)));
+        for (float& w : rows[bias_row()].v) w = 0.25f;
+        round_weights(tile);
     }
-    round_weights(0, weights_.size());
+}
+
+std::pair<size_t, size_t> Model::rows_of(int tile) const {
+    const size_t begin = size_t(tile) * rows_;
+    return {begin, std::min(begin + rows_, weights_.size())};
 }
 
 float Model::scale(size_t row) const {
@@ -46,8 +50,9 @@ float Model::scale(size_t row) const {
     return row % rows_ <= bias_row() ? QA : QB;
 }
 
-void Model::round_weights(size_t first, size_t last) {
-    for (size_t r = first; r < last; ++r) {
+void Model::round_weights(int tile) {
+    const auto [begin, end] = rows_of(tile);
+    for (size_t r = begin; r < end; ++r) {
         const Vec up = Vec::all(scale(r)), down = Vec::all(1 / scale(r));
         for (int at = 0; at < TILE; at += Vec::SIZE)
             (round(Vec::load(unrounded_[r].v + at) * up) * down).store(weights_[r].v + at);
@@ -209,7 +214,7 @@ void Model::step(float learning_rate, ThreadPool& pool) {
     const Vec keep = Vec::all(1 - learning_rate * DECAY);
     const Vec low = Vec::all(-WEIGHT_LIMIT), high = Vec::all(WEIGHT_LIMIT);
     pool.run(tiles() + 1, [&](int tile) {
-        const size_t begin = size_t(tile) * rows_, end = std::min(begin + rows_, weights_.size());
+        const auto [begin, end] = rows_of(tile);
         for (size_t r = begin; r < end; ++r) {
             for (int at = 0; at < TILE; at += Vec::SIZE) {
                 Vec g = Vec::load(gradients_[r].v + at);
@@ -223,12 +228,12 @@ void Model::step(float learning_rate, ThreadPool& pool) {
                 clamp(Vec::load(unrounded_[r].v + at) * keep - change, low, high).store(unrounded_[r].v + at);
             }
         }
-        round_weights(begin, end);
+        round_weights(tile);
     });
 }
 
-Network Model::quantise() const {
-    Network net;
+NetworkFile Model::quantise() const {
+    NetworkFile net;
     net.hidden = hidden_;
     net.buckets = buckets_;
     net.outputs = outputs_;
@@ -241,7 +246,7 @@ Network Model::quantise() const {
     };
     for (size_t r = 0; r < bias_row(); ++r) append(net.feature_weights, r);
     append(net.feature_bias, bias_row());
-    for (size_t r = bias_row() + 1; r < rows_; ++r) append(net.output_weights, r);
+    for (size_t r = output_row(0); r < rows_; ++r) append(net.output_weights, r);
     for (int o = 0; o < outputs_; ++o)
         net.output_bias.push_back(int32_t(std::lround(weights_.back().v[o] * scale(weights_.size() - 1))));
     return net;
@@ -272,8 +277,8 @@ std::optional<Model> Model::load(const std::string& path, int& epoch) {
     for (auto* rows : {&model.unrounded_, &model.mean_, &model.variance_})
         in.read(reinterpret_cast<char*>(rows->data()), std::streamsize(rows->size() * sizeof(Row)));
     if (!in) return std::nullopt;
-    model.round_weights(0, model.weights_.size());
+    for (int tile = 0; tile <= model.tiles(); ++tile) model.round_weights(tile);
     return model;
 }
 
-}  // namespace remora
+}  // namespace remora::train

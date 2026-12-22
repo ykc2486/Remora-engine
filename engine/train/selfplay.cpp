@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 
-namespace remora {
+namespace remora::train {
 
 namespace {
 
@@ -97,4 +97,4 @@ Game play_game(Searcher& searcher, std::mt19937_64& rng, uint64_t nodes) {
     return game;
 }
 
-}  // namespace remora
+}  // namespace remora::train

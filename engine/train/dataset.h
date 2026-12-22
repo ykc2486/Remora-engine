@@ -10,7 +10,7 @@
 
 #include "record.h"
 
-namespace remora {
+namespace remora::train {
 
 class Dataset {
    public:
@@ -56,4 +56,4 @@ class Dataset {
     std::future<std::vector<Record>> upcoming_;  // last, so that it finishes before the rest goes away
 };
 
-}  // namespace remora
+}  // namespace remora::train

@@ -7,7 +7,7 @@
 
 #include "../src/position.h"
 
-namespace remora {
+namespace remora::train {
 
 struct Record {
     // Beyond the twelve pieces, a code can say what a rook or pawn may still do.
@@ -43,4 +43,4 @@ std::optional<Position> unpack(const Record& record);
 // Cheap test that a record is safe to train on.
 bool is_sound(const Record& record);
 
-}  // namespace remora
+}  // namespace remora::train

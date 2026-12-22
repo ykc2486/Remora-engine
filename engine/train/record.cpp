@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <string>
 
-namespace remora {
+namespace remora::train {
 
 Record pack(const Position& pos, int score, uint32_t game) {
     Record r{};
@@ -68,4 +68,4 @@ bool is_sound(const Record& record) {
     return kings[WHITE] == 1 && kings[BLACK] == 1;
 }
 
-}  // namespace remora
+}  // namespace remora::train

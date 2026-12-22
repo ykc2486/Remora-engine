@@ -13,6 +13,7 @@
 #include "selfplay.h"
 
 using namespace remora;
+using namespace remora::train;
 
 namespace {
 

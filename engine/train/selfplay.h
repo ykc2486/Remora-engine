@@ -7,7 +7,7 @@
 #include "../src/search.h"
 #include "record.h"
 
-namespace remora {
+namespace remora::train {
 
 struct Game {
     std::vector<Record> records;  // the quiet positions, results filled in
@@ -17,4 +17,4 @@ struct Game {
 // `nodes` is the budget of every search. Starts from a random but not lopsided opening.
 Game play_game(Searcher& searcher, std::mt19937_64& rng, uint64_t nodes);
 
-}  // namespace remora
+}  // namespace remora::train

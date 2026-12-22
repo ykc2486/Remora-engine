@@ -1,10 +1,12 @@
 #include "network.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 
-namespace remora {
+namespace remora::train {
 
 namespace {
 
@@ -13,7 +15,7 @@ static_assert(std::endian::native == std::endian::little, "network files are lit
 constexpr char MAGIC[4] = {'R', 'M', 'R', 'A'};
 constexpr uint32_t VERSION = 1;
 
-void allocate(Network& net) {
+void allocate(NetworkFile& net) {
     net.feature_weights.resize(size_t(net.buckets) * FEATURES * size_t(net.hidden));
     net.feature_bias.resize(size_t(net.hidden));
     net.output_weights.resize(size_t(net.outputs) * 2 * size_t(net.hidden));
@@ -32,7 +34,17 @@ void for_each_array(Net& net, const Io& io) {
 
 }  // namespace
 
-bool save_network(const Network& net, const std::string& path) {
+bool save_network(const NetworkFile& net, const std::string& path) {
+    // With these limits 32 active features plus the bias stay within an int16.
+    constexpr int FEATURE_LIMIT = 505, BIAS_LIMIT = 16000, OUTPUT_LIMIT = 127;
+    const auto within = [](const std::vector<int16_t>& values, int limit) {
+        return std::all_of(values.begin(), values.end(), [&](int v) { return std::abs(v) <= limit; });
+    };
+    if (!within(net.feature_weights, FEATURE_LIMIT) || !within(net.feature_bias, BIAS_LIMIT) ||
+        !within(net.output_weights, OUTPUT_LIMIT)) {
+        std::fprintf(stderr, "weights out of range, network not saved\n");
+        return false;
+    }
     std::ofstream out(path, std::ios::binary);
     const uint32_t header[4] = {VERSION, uint32_t(net.hidden), uint32_t(net.buckets), uint32_t(net.outputs)};
     out.write(MAGIC, sizeof(MAGIC));
@@ -44,16 +56,17 @@ bool save_network(const Network& net, const std::string& path) {
     return bool(out);
 }
 
-std::optional<Network> load_network(const std::string& path) {
+std::optional<NetworkFile> load_network(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     char magic[4];
     uint32_t header[4];
     in.read(magic, sizeof(magic));
     in.read(reinterpret_cast<char*>(header), sizeof(header));
     if (!in || std::memcmp(magic, MAGIC, sizeof(MAGIC)) || header[0] != VERSION) return std::nullopt;
-    if (header[1] == 0 || header[1] % 32 || header[1] > 8192) return std::nullopt;
-    if (header[2] == 0 || header[2] > 64 || header[3] == 0 || header[3] > 32) return std::nullopt;
-    Network net;
+    if (header[1] == 0 || header[1] % 32 || header[1] > MAX_HIDDEN) return std::nullopt;
+    if (header[2] == 0 || header[2] > MAX_BUCKETS || header[3] == 0 || header[3] > MAX_OUTPUTS)
+        return std::nullopt;
+    NetworkFile net;
     net.hidden = int(header[1]);
     net.buckets = int(header[2]);
     net.outputs = int(header[3]);
@@ -67,7 +80,7 @@ std::optional<Network> load_network(const std::string& path) {
     return net;
 }
 
-int evaluate(const Network& net, const Position& pos) {
+int evaluate(const NetworkFile& net, const Position& pos) {
     const Color us = pos.side_to_move();
     const size_t hidden = size_t(net.hidden);
     const int16_t* weights =
@@ -110,4 +123,4 @@ std::optional<std::array<uint8_t, 64>> king_bucket_map(int buckets) {
     return map;
 }
 
-}  // namespace remora
+}  // namespace remora::train

@@ -8,7 +8,7 @@
 #include <immintrin.h>
 #endif
 
-namespace remora {
+namespace remora::train {
 
 #ifdef __AVX512F__
 
@@ -84,4 +84,4 @@ inline Vec keep_if_less(const Vec& a, const Vec& x, const Vec& y) {
 
 #endif
 
-}  // namespace remora
+}  // namespace remora::train

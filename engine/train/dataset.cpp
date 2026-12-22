@@ -4,7 +4,7 @@
 #include <filesystem>
 #include <fstream>
 
-namespace remora {
+namespace remora::train {
 
 Dataset::Dataset(const std::vector<std::string>& paths, size_t pool_size)
     : paths_(paths), pool_size_(pool_size) {
@@ -81,4 +81,4 @@ std::span<const Record> Dataset::next(size_t size) {
     return {&pool_[used_ - size], size};
 }
 
-}  // namespace remora
+}  // namespace remora::train

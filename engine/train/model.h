@@ -17,7 +17,7 @@
 #include "record.h"
 #include "thread_pool.h"
 
-namespace remora {
+namespace remora::train {
 
 class Model {
    public:
@@ -36,7 +36,7 @@ class Model {
 
     // Raw outputs of the last batch; 400 times that is centipawns.
     const std::vector<float>& results() const { return result_; }
-    Network quantise() const;
+    NetworkFile quantise() const;
 
     // Every trainable number, for tests: a flat view of weights and matching gradients.
     size_t parameters() const { return weights_.size() * TILE; }
@@ -61,8 +61,10 @@ class Model {
     size_t output_row(int bucket) const { return bias_row() + 1 + 2 * size_t(bucket); }
     int tiles() const { return hidden_ / TILE; }
 
+    // `tile` counts one further than tiles(): that is the row of output biases.
+    std::pair<size_t, size_t> rows_of(int tile) const;
     float scale(size_t row) const;  // of the integers in the file, by position in weights_
-    void round_weights(size_t first, size_t last);
+    void round_weights(int tile);
     void prepare(std::span<const Record> batch, float result_weight, int first, int last);
     void forward(int tile, int first, int last);
     void backward(int tile, int part, int first, int last);
@@ -85,4 +87,4 @@ class Model {
     std::vector<float> partial_;      // [tile][position]
 };
 
-}  // namespace remora
+}  // namespace remora::train

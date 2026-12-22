@@ -7,7 +7,7 @@
 #include <thread>
 #include <vector>
 
-namespace remora {
+namespace remora::train {
 
 class ThreadPool {
    public:
@@ -57,4 +57,4 @@ class ThreadPool {
     std::atomic<unsigned> round_{0};
 };
 
-}  // namespace remora
+}  // namespace remora::train

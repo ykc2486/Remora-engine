@@ -14,6 +14,7 @@
 #include "model.h"
 
 using namespace remora;
+using namespace remora::train;
 
 namespace {
 
@@ -50,8 +51,8 @@ struct Options {
         return false;
     }
     bool valid() const {
-        return hidden > 0 && hidden <= 8192 && hidden % Model::TILE == 0 && king_bucket_map(buckets) &&
-               outputs > 0 && outputs <= Model::TILE && epochs > 0 && batch > 0 && batch <= 1 << 22 &&
+        return hidden > 0 && hidden <= MAX_HIDDEN && hidden % Model::TILE == 0 && king_bucket_map(buckets) &&
+               outputs > 0 && outputs <= MAX_OUTPUTS && epochs > 0 && batch > 0 && batch <= 1 << 22 &&
                threads > 0 && threads <= 1024 && rate > 0 && result_weight >= 0 && result_weight <= 1;
     }
 };
@@ -66,7 +67,7 @@ double validation_loss(Model& model, const std::vector<Record>& records, float r
     return total / double(records.size());
 }
 
-int train(const std::string& out, const std::vector<std::string>& data, const Options& options, bool resume) {
+int run_training(const std::string& out, const std::vector<std::string>& data, const Options& options, bool resume) {
     int epoch = 0;
     std::optional<Model> model;
     if (resume) model = Model::load(out + ".ckpt", epoch);
@@ -150,5 +151,5 @@ int main(int argc, char** argv) {
         else ++i;
     }
     if (data.empty() || !options.valid()) return usage();
-    return train(args[1], data, options, args[0] == "resume");
+    return run_training(args[1], data, options, args[0] == "resume");
 }

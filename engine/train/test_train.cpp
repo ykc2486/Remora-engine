@@ -12,6 +12,7 @@
 #include "selfplay.h"
 
 using namespace remora;
+using namespace remora::train;
 
 namespace {
 
@@ -155,7 +156,7 @@ void test_quantised(const std::string& directory) {
     ThreadPool pool(3);
     Model model = trained_model(records, pool);
     for (size_t i = 0; i < model.parameters(); ++i) CHECK(std::abs(model.parameter(i)) <= WEIGHT_LIMIT);
-    const Network net = model.quantise();
+    const NetworkFile net = model.quantise();
 
     double worst = 0, total = 0;
     const size_t count = 3000;
@@ -207,6 +208,9 @@ void test_quantised(const std::string& directory) {
           back->output_bias == net.output_bias);
     std::filesystem::resize_file(path, bytes.size() - 1);
     CHECK(!load_network(path));
+    NetworkFile overflowing = net;
+    overflowing.feature_bias[3] = -16001;
+    CHECK(!save_network(overflowing, path));
 }
 
 void test_checkpoint(const std::string& directory) {
