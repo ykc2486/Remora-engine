@@ -322,7 +322,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
         }
 
         // Reverse futility: far enough ahead that some move will hold beta.
-        if (depth <= 8 && !was_pv && !is_mate_score(eval) && !is_mate_score(beta) &&
+        if (depth <= 7 && !was_pv && !is_mate_score(eval) && !is_mate_score(beta) &&
             eval - 80 * (depth - improving) >= beta)
             return (eval + beta) / 2;
 
@@ -399,7 +399,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
         if (best > -MATE_IN_MAX && pos.has_non_pawn_material(us)) {
             const int late_depth = std::max(depth - 1 - reduced_by / 1024, 0);
             if (quiet) {
-                if (count >= (4 + depth * depth) / (improving ? 1 : 2)) skip_quiets = true;
+                if (count >= (5 + depth * depth) / (improving ? 1 : 2)) skip_quiets = true;
                 if (!in_check && late_depth <= 7 && here.static_eval + 60 + 100 * late_depth <= alpha &&
                     !pos.gives_check(m)) {
                     skip_quiets = true;
@@ -418,7 +418,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
             (known.bound() & LOWER) && known_score != NO_SCORE && !is_mate_score(known_score)) {
             const int target = known_score - 2 * depth;
             here.excluded = m;
-            const int score = search_node(target - 1, target, (depth - 1) / 2, ply, cut_node);
+            const int score = search_node(target - 1, target, (depth - 1) * 2 / 5, ply, cut_node);
             here.excluded = Move();
             if (aborted_) return 0;
             if (score < target) extension = !pv_node && score < target - 20 ? 2 : 1;
@@ -479,7 +479,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
             reward_noisy(best_move, bonus);
         } else {
             reward_quiet(ply, attacked, best_move, bonus);
-            for (int i = 0; i < quiet_count; ++i) reward_quiet(ply, attacked, quiets[i], -bonus * 7 / 10);
+            for (int i = 0; i < quiet_count; ++i) reward_quiet(ply, attacked, quiets[i], -bonus * 85 / 100);
         }
         for (int i = 0; i < noisy_count; ++i) reward_noisy(noisies[i], -bonus);
     }
