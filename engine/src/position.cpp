@@ -342,6 +342,10 @@ bool Position::insufficient_material() const {
            (!(by_type_[BISHOP] & DARK_SQUARES) || !(by_type_[BISHOP] & ~DARK_SQUARES));
 }
 
+Key Position::move_key(Piece p, Square a, Square b) {
+    return ZOBRIST.piece[p][a] ^ ZOBRIST.piece[p][b] ^ ZOBRIST.side;
+}
+
 void Position::make_move(Move m) {
     const Color us = side_, them = ~us;
     const Square from = m.from(), to = m.to();

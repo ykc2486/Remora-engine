@@ -67,6 +67,9 @@ class Position {
         return (by_color_[c] & ~by_type_[PAWN] & ~by_type_[KING]) != 0;
     }
 
+    // How key() changes when `p` moves between two squares and nothing else happens.
+    static Key move_key(Piece p, Square a, Square b);
+
     void make_move(Move m);  // `m` must be legal
     void make_null_move();   // not while in check
 
