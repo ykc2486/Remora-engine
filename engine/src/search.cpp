@@ -199,7 +199,8 @@ int Searcher::quiescence(int alpha, int beta, int ply) {
 
     if (is_draw(ply)) return DRAW;
     if (ply >= MAX_PLY - 1) return in_check ? DRAW : corrected(pos, evaluator_.evaluate(pos));
-    if (alpha < DRAW && can_repeat(ply)) {
+    const bool can_draw = alpha < DRAW && can_repeat(ply);
+    if (can_draw) {
         alpha = DRAW;
         if (alpha >= beta) return alpha;
     }
@@ -255,7 +256,7 @@ int Searcher::quiescence(int alpha, int beta, int ply) {
     }
     table_.store(pos.key(), best_move, to_table(best, ply), raw_eval, 0, best >= beta ? LOWER : UPPER,
                  known.was_pv());
-    return best;
+    return can_draw ? std::max(best, DRAW) : best;
 }
 
 int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node) {
@@ -270,10 +271,12 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
     if (pv_node) lines_[size_t(ply)].size = 0;
     seldepth_ = std::max(seldepth_, ply);
 
+    bool can_draw = false;
     if (!excluded) {
         if (is_draw(ply)) return DRAW;
         if (ply >= MAX_PLY - 1) return in_check ? DRAW : corrected(pos, evaluator_.evaluate(pos));
-        if (alpha < DRAW && can_repeat(ply)) {
+        can_draw = alpha < DRAW && can_repeat(ply);
+        if (can_draw) {
             alpha = DRAW;
             if (alpha >= beta) return alpha;
         }
@@ -460,7 +463,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
             histories_->learn_correction(pos, best - here.static_eval, depth);
         table_.store(pos.key(), best_move, to_table(best, ply), raw_eval, depth, bound, was_pv);
     }
-    return best;
+    return can_draw ? std::max(best, DRAW) : best;
 }
 
 // Searches the root moves [first, last). Each one that raises alpha gets a new line and goes to the front.

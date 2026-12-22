@@ -171,6 +171,14 @@ void test_repetition() {
     // Now it would be the third time.
     play(searcher, fen, cycle + cycle);
     CHECK(searcher.search(limits)[0].score == DRAW);
+
+    // After a2a1 Black completes a threefold with d8e8, which even a one-ply search must notice.
+    limits.depth = 1;
+    play(searcher, fen, cycle + "a1a2 e8d8 ");
+    limits.root_moves = {Move(8, 0)};  // a2a1
+    CHECK(searcher.search(limits)[0].score == DRAW);
+    limits.root_moves = {Move(8, 9)};  // a2b2
+    CHECK(searcher.search(limits)[0].score > 300);
 }
 
 void test_fifty_move_rule() {
