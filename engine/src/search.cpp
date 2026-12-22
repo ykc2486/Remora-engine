@@ -45,6 +45,9 @@ int reduction(bool quiet, int depth, int count) {
     return REDUCTIONS.table[quiet][std::min(depth, 63)][std::min(count, 63)];
 }
 
+// History bonus for a move that proved best in a search of this depth.
+int bonus_for(int depth) { return std::min(150 * depth - 50, 1600); }
+
 // Moves of kings and pieces, found by the way they change the key: spots repetitions one ply early.
 struct ReversibleMoves {
     struct Slot {
@@ -288,12 +291,12 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
 
     const HashEntry known = table_.probe(pos.key());
     const int known_score = from_table(known, ply, pos.rule50());
-    if (!pv_node && !excluded && known.depth >= depth && known_score != NO_SCORE && pos.rule50() < 90 &&
-        settles(known.bound(), known_score, beta))
-        return known_score;
     const bool was_pv = pv_node || known.was_pv();
     Move hash_move = Move::from_raw(known.move);
     if (hash_move && !pos.is_legal(hash_move)) hash_move = Move();
+    if (!pv_node && !excluded && known.depth >= depth && known_score != NO_SCORE && pos.rule50() < 90 &&
+        settles(known.bound(), known_score, beta))
+        return known_score;
 
     // `eval` is the best guess at the score: the static evaluation, or a stored score that improves on it.
     int raw_eval = NO_SCORE, eval = NO_SCORE;
@@ -341,6 +344,27 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
                 null_move_ban_ = 0;
                 if (aborted_) return 0;
                 if (verified >= beta) return proven;
+            }
+        }
+    }
+
+    // ProbCut: a good capture that holds a raised beta in a shallow search will hold beta in a deep one.
+    const int raised_beta = beta + 180;
+    if (!pv_node && !in_check && !excluded && depth >= 5 && !is_mate_score(beta) &&
+        !(known.depth >= depth - 3 && known_score != NO_SCORE && known_score < raised_beta)) {
+        MovePicker captures(pos, *histories_, hash_move && is_noisy(pos, hash_move) ? hash_move : Move(),
+                            nullptr);
+        while (const Move m = captures.next(true)) {
+            if (!pos.see_ge(m, raised_beta - here.static_eval)) continue;
+            enter(ply, m);
+            int score = -quiescence(-raised_beta, -raised_beta + 1, ply + 1);
+            if (!aborted_ && score >= raised_beta)
+                score = -search_node(-raised_beta, -raised_beta + 1, depth - 4, ply + 1, !cut_node);
+            leave();
+            if (aborted_) return 0;
+            if (score >= raised_beta) {
+                table_.store(pos.key(), m, to_table(score, ply), raw_eval, depth - 3, LOWER, was_pv);
+                return is_mate_score(score) ? score : score - 180;
             }
         }
     }
@@ -442,7 +466,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
     if (!count) return excluded ? alpha : in_check ? -MATE + ply : DRAW;
 
     if (best_move) {
-        const int bonus = std::min(150 * depth - 50, 1600);
+        const int bonus = bonus_for(depth);
         const auto reward_noisy = [&](Move m, int amount) {
             reinforce(histories_->capture[pos.piece_on(m.from())][m.to()][pos.captured_type(m)], amount);
         };
