@@ -51,3 +51,25 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_test(NAME match COMMAND test_match ${CMAKE_CURRENT_SOURCE_DIR}/match/fake_engine.sh)
     set_tests_properties(match PROPERTIES TIMEOUT 60)
 endif()
+
+# Network evaluation. nets/remora.rnn becomes part of the binary if it exists; the build notices when it
+# appears, changes or goes away.
+file(GLOB REMORA_NETWORK CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/nets/remora.rnn)
+set(EMBEDDED_NETWORK ${CMAKE_CURRENT_BINARY_DIR}/embedded_network.cpp)
+add_custom_command(
+    OUTPUT ${EMBEDDED_NETWORK}
+    COMMAND ${CMAKE_COMMAND} -DNET=${REMORA_NETWORK} -DOUT=${EMBEDDED_NETWORK}
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/nets/embed.cmake
+    DEPENDS ${REMORA_NETWORK} nets/embed.cmake
+    VERBATIM)
+target_sources(remora_core PRIVATE src/nnue.cpp ${EMBEDDED_NETWORK})
+add_executable(test_nnue tests/test_nnue.cpp)
+target_link_libraries(test_nnue PRIVATE remora_core)
+add_test(NAME nnue COMMAND test_nnue)
+# An unusable REMORA_NET must end the engine with an error, not fall back to another evaluation.
+add_test(NAME bad_network_exit_code COMMAND remora bench 1)
+add_test(NAME bad_network_message COMMAND remora bench 1)
+set_tests_properties(bad_network_exit_code bad_network_message PROPERTIES
+    ENVIRONMENT "REMORA_NET=${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt")
+set_tests_properties(bad_network_exit_code PROPERTIES WILL_FAIL TRUE)
+set_tests_properties(bad_network_message PROPERTIES PASS_REGULAR_EXPRESSION "cannot use REMORA_NET")
