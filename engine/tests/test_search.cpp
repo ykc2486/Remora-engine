@@ -201,6 +201,12 @@ void test_limits() {
         CHECK(searcher.nodes() == budget);
         CHECK(lines.size() == 1 && !lines[0].pv.empty());
     }
+    for (int depth : {0, -3}) {
+        Limits none;
+        none.depth = depth;
+        const auto lines = searcher.search(none);
+        CHECK(lines.size() == 1 && lines[0].pv.size() == 1);
+    }
     Limits timed;
     timed.movetime_ms = 50;
     searcher.search(timed);

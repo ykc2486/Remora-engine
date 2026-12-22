@@ -600,7 +600,7 @@ std::vector<RootLine> Searcher::search(const Limits& limits, const Callback& on_
         if (on_iteration) on_iteration(best);
         if (count == 1 && is_mate_score(best[0].score) && MATE - std::abs(best[0].score) <= depth) break;
     }
-    if (count > 1 || aborted_) collect();
+    collect();
     return best;
 }
 
