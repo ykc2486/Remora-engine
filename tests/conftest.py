@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -9,12 +10,27 @@ import chess
 import numpy as np
 import pytest
 
+from draw_chess.analyzer import find_remora_binary
 from draw_chess.encoding import POLICY_SIZE, InputFormat, move_to_policy_index
 from draw_chess.evaluator import EvalResult, Lc0OnnxEvaluator
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_MODEL_PATH = PROJECT_ROOT / "models" / "t1-256x10-distilled-swa-2432500.onnx"
 DEFAULT_META_PATH = PROJECT_ROOT / "models" / "t1-256x10-distilled-swa-2432500.meta.json"
+sys.path.insert(0, str(PROJECT_ROOT / "scripts"))
+
+
+@pytest.fixture(scope="session")
+def remora_binary() -> Path:
+    """Build Remora (incrementally) so the tests never run against a stale binary."""
+    from build_engine import ToolchainError, build
+
+    try:
+        return build()
+    except ToolchainError as exc:
+        if (binary := find_remora_binary()) is not None:
+            return binary
+        pytest.skip(f"Remora is not built and cannot be: {exc}")
 
 
 def invert_board_colors(board: chess.Board) -> chess.Board:

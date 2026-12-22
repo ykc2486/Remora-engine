@@ -1,10 +1,11 @@
-"""UCI behaviour of the default `stockfish` backend."""
+"""UCI behaviour of the draw-policy backends: Remora (default) and Stockfish."""
 
 from __future__ import annotations
 
 import io
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -14,6 +15,7 @@ from pathlib import Path
 import chess
 import pytest
 
+from draw_chess.analyzer import find_remora_binary
 from draw_chess.uci import UCISession
 from draw_chess.veto import find_stockfish_binary
 
@@ -56,23 +58,65 @@ def test_default_path_never_loads_a_neural_runtime() -> None:
     assert subprocess.run([sys.executable, "-c", code], cwd=PROJECT_ROOT).returncode == 0
 
 
-def test_advertises_stockfish_as_the_default_backend(session: Session) -> None:
+def test_advertises_remora_as_the_default_backend(session: Session) -> None:
     session.send("uci")
     assert session.lines("option name Backend") == [
-        "option name Backend type combo default stockfish var stockfish var python var cpp"
+        "option name Backend type combo default remora "
+        "var remora var stockfish var python var cpp"
     ]
-    assert session.lines("option name NodeScale")
-    assert session.lines("option name StockfishPath")
+    for name in ("NodeScale", "RemoraPath", "StockfishPath"):
+        assert session.lines(f"option name {name} ")
 
 
-def test_missing_stockfish_is_loud(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("draw_chess.analyzer.find_stockfish_binary", lambda _path: None)
-    with pytest.raises(FileNotFoundError, match="Stockfish"):
+def test_every_option_in_the_example_config_is_advertised(session: Session) -> None:
+    config = (PROJECT_ROOT / "deploy/lichess-bot/config.yml.example").read_text(encoding="utf-8")
+    block = config.split("  uci_options:\n")[1].split("\n\n")[0]
+    used = re.findall(r"^    (\w+):", block, flags=re.MULTILINE)
+    session.send("uci")
+    advertised = {line.split()[2] for line in session.lines("option name ")}
+    assert used and set(used) <= advertised
+
+
+def test_missing_remora_is_loud(
+    session: Session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr("draw_chess.analyzer.REMORA_BUILD_DIR", tmp_path)
+    with pytest.raises(FileNotFoundError, match="scripts/build_engine.py"):
         session.send("isready")
     assert session.lines("readyok") == []
 
 
+def test_default_backend_never_looks_for_stockfish(
+    session: Session, monkeypatch: pytest.MonkeyPatch, remora_binary: Path
+) -> None:
+    def forbidden(*_args: object) -> None:
+        raise AssertionError("searched for Stockfish")
+
+    for module in ("analyzer", "veto"):
+        monkeypatch.setattr(f"draw_chess.{module}.find_stockfish_binary", forbidden)
+    session.send("isready", "position startpos", "go movetime 500")
+    session.finish()
+    assert session.lines("info depth")
+    assert session.uci._analyzer.kind.name == "Remora"
+
+
+def test_remora_path_option_selects_the_binary(
+    session: Session, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, remora_binary: Path
+) -> None:
+    monkeypatch.setattr("draw_chess.analyzer.REMORA_BUILD_DIR", tmp_path)
+    session.send(f"setoption name RemoraPath value {remora_binary}", "isready")
+    assert session.lines("readyok")
+
+
 @needs_stockfish
+def test_stockfish_backend_is_still_selectable(session: Session) -> None:
+    session.send("setoption name Backend value stockfish", "isready", "position startpos", "go movetime 500")
+    session.finish()
+    assert session.uci._analyzer.kind.name == "Stockfish"
+    assert len(session.lines("bestmove")) == 1
+
+
+@pytest.mark.usefixtures("remora_binary")
 class TestSearch:
     def test_go_reports_a_score_and_one_legal_bestmove(self, session: Session) -> None:
         session.send("isready", "position startpos moves e2e4", "go wtime 60000 btime 60000")
@@ -129,7 +173,7 @@ class TestSearch:
         )
         session.finish()
         row = json.loads(log.read_text(encoding="utf-8"))
-        assert row["backend"] == "stockfish"
+        assert row["backend"] == "remora"
         assert row["stage"] == "balanced"
         assert row["nodes"] > 0
 
@@ -144,6 +188,27 @@ class TestSearch:
         )
         assert done.returncode == 0
         assert "readyok" in done.stdout
+
+    @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs pgrep and /proc")
+    def test_default_process_tree_is_remora_only(self) -> None:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "draw_chess.uci"],
+            cwd=PROJECT_ROOT,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        try:
+            proc.stdin.write("isready\nposition startpos\ngo movetime 500\n")
+            proc.stdin.flush()
+            while not proc.stdout.readline().startswith("bestmove"):
+                assert proc.poll() is None
+            children = subprocess.check_output(["pgrep", "-P", str(proc.pid)], text=True).split()
+            assert [Path(f"/proc/{c}/exe").resolve().name for c in children] == ["remora"]
+        finally:
+            proc.kill()
+            proc.wait()
 
     @pytest.mark.parametrize("bad", ["position startpos moves e2e5", "position fen garbage"])
     def test_bad_position_ends_the_process_instead_of_hanging(self, bad: str) -> None:
@@ -172,8 +237,8 @@ class TestSearch:
         assert len(session.lines("bestmove")) == 1
 
 
-@needs_stockfish
-class TestStockfishCrash:
+@pytest.mark.usefixtures("remora_binary")
+class TestEngineCrash:
     def test_a_crash_right_before_go_is_survived(self, session: Session) -> None:
         session.send("isready", "position startpos")
         os.kill(session.uci._analyzer.pid, signal.SIGTERM)
@@ -182,9 +247,9 @@ class TestStockfishCrash:
         assert session.lines("info depth"), "played a fallback move without searching"
 
     @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs pgrep and symlinks")
-    def test_exits_loudly_when_stockfish_cannot_come_back(self, tmp_path: Path) -> None:
-        binary = tmp_path / "stockfish"
-        binary.symlink_to(find_stockfish_binary().resolve())
+    def test_exits_loudly_when_the_engine_cannot_come_back(self, tmp_path: Path) -> None:
+        binary = tmp_path / "remora"
+        binary.symlink_to(find_remora_binary())
         proc = subprocess.Popen(
             [sys.executable, "-m", "draw_chess.uci"],
             cwd=PROJECT_ROOT,
@@ -194,7 +259,7 @@ class TestStockfishCrash:
             text=True,
         )
         try:
-            proc.stdin.write(f"setoption name StockfishPath value {binary}\nisready\n")
+            proc.stdin.write(f"setoption name RemoraPath value {binary}\nisready\n")
             proc.stdin.flush()
             assert proc.stdout.readline().strip() == "readyok"
             binary.unlink()

@@ -31,6 +31,7 @@ def test_opponent_specs() -> None:
 
 
 @pytest.mark.skipif(find_stockfish_binary() is None, reason="Stockfish binary not installed")
+@pytest.mark.usefixtures("remora_binary")
 def test_plays_games_and_prints_a_row_per_opponent(tmp_path: Path) -> None:
     pgn = tmp_path / "games.pgn"
     done = subprocess.run(

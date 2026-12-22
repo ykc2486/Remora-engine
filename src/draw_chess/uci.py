@@ -15,7 +15,7 @@ from typing import TextIO
 
 import chess
 
-from draw_chess.analyzer import StockfishAnalyzer, StockfishUnavailable
+from draw_chess.analyzer import REMORA, STOCKFISH, EngineAnalyzer, EngineUnavailable
 from draw_chess.cpp_bridge import CppUCIBridge
 from draw_chess.draw_policy import DrawPolicy, PolicyConfig
 from draw_chess.evaluator import Lc0OnnxEvaluator
@@ -28,6 +28,9 @@ from draw_chess.time_manager import DynamicTimeManager, TimeDecision
 from draw_chess.veto import StockfishVeto
 
 DEFAULT_MODEL_PATH = "models/t1-256x10-distilled-swa-2432500.onnx"
+
+# Backends that run the draw policy over a UCI engine; the others are the Lc0 searches.
+_POLICY_BACKENDS = {"remora": REMORA, "stockfish": STOCKFISH}
 
 logger = logging.getLogger("draw_chess.uci")
 
@@ -74,9 +77,10 @@ class UCISession:
         self.veto_stockfish_path: str = ""
         self._veto: StockfishVeto | None = None
 
-        self.backend: str = "stockfish"  # or the Lc0 searches: "python" / "cpp"
+        self.backend: str = "remora"  # or "stockfish", or the Lc0 searches "python" / "cpp"
+        self.remora_path: str = ""
         self.node_scale: int = 100  # percent of the default node budgets
-        self._analyzer: StockfishAnalyzer | None = None
+        self._analyzer: EngineAnalyzer | None = None
         self.cpp_engine_path: str = "cpp/build/draw-chess-cpp"
         self.provider: str = "openvino_gpu" if sys.platform == "win32" else "cuda"
         self.batch_size: int = 16 if sys.platform == "win32" else 32
@@ -161,12 +165,13 @@ class UCISession:
             self._engine.config = search_cfg
         return self._engine
 
-    def _ensure_analyzer(self) -> StockfishAnalyzer:
-        path = self.veto_stockfish_path or None
-        if self._analyzer is None or self._analyzer.path != path:
+    def _ensure_analyzer(self) -> EngineAnalyzer:
+        kind = _POLICY_BACKENDS[self.backend]
+        path = (self.remora_path if kind is REMORA else self.veto_stockfish_path) or None
+        if self._analyzer is None or (self._analyzer.kind, self._analyzer.path) != (kind, path):
             if self._analyzer is not None:
                 self._analyzer.close()
-            self._analyzer = StockfishAnalyzer(path)
+            self._analyzer = EngineAnalyzer(kind, path)
         self._analyzer.start()
         return self._analyzer
 
@@ -232,8 +237,9 @@ class UCISession:
         )
         self._send(
             f"option name Backend type combo default {self.backend} "
-            "var stockfish var python var cpp"
+            "var remora var stockfish var python var cpp"
         )
+        self._send(f"option name RemoraPath type string default {self.remora_path}")
         self._send(
             f"option name StockfishPath type string default {self.veto_stockfish_path}"
         )
@@ -285,7 +291,7 @@ class UCISession:
             logger.exception("Failed to write telemetry record")
 
     def _handle_isready(self) -> None:
-        if self.backend == "stockfish":
+        if self.backend in _POLICY_BACKENDS:
             self._ensure_analyzer()
         elif self.backend == "cpp":
             self._ensure_cpp_bridge()
@@ -343,9 +349,11 @@ class UCISession:
                 self.veto_threads = max(1, min(8, int(opt_val)))
             elif opt_name in ("stockfishpath", "vetostockfishpath"):
                 self.veto_stockfish_path = opt_val
+            elif opt_name == "remorapath":
+                self.remora_path = opt_val
             elif opt_name == "backend":
                 bval = opt_val.lower()
-                if bval in ("stockfish", "python", "cpp"):
+                if bval in (*_POLICY_BACKENDS, "python", "cpp"):
                     self.backend = bval
                 else:
                     logger.warning("Unknown Backend value: %s", opt_val)
@@ -540,7 +548,7 @@ class UCISession:
             stage: str | None = None
             veto_info: dict | None = None
             try:
-                if self.backend == "stockfish":
+                if self.backend in _POLICY_BACKENDS:
                     # Pondering would only burn power, so wait for the hit before searching.
                     active.ponder_release.wait()
                     if active.stopped_before_hit:
@@ -610,10 +618,10 @@ class UCISession:
                 if active.stopped_before_hit:
                     return
 
-                # The stockfish backend already verifies its own moves.
+                # The draw policy already verifies its own moves.
                 if (
                     self.veto_enabled
-                    and self.backend != "stockfish"
+                    and self.backend not in _POLICY_BACKENDS
                     and not active.stop_event.is_set()
                 ):
                     if self._veto is None:
@@ -681,9 +689,9 @@ class UCISession:
                         "veto": veto_info,
                     }
                 )
-            except (StockfishUnavailable, FileNotFoundError) as exc:
+            except (EngineUnavailable, FileNotFoundError) as exc:
                 # Leave visibly: playing fallback moves for the rest of the game would lose it.
-                logger.exception("Stockfish is unavailable")
+                logger.exception("The engine is unavailable")
                 self._send(f"info string error: {exc}; exiting")
                 os._exit(1)
             except Exception:

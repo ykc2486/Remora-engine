@@ -1,4 +1,4 @@
-"""Turns Stockfish scores into draws.
+"""Turns engine scores into draws.
 
     1-ply draw available ........ play it, no search
     worse than equal ............ search deeper, play the best defence

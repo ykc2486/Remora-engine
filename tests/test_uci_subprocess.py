@@ -95,6 +95,7 @@ def _is_valid_uci_stdout_line(line: str) -> bool:
     )
 
 
+@pytest.mark.usefixtures("remora_binary")
 class TestUCISubprocess:
     def test_uci_handshake_setoption_movetime_and_quit(self) -> None:
         uci = _UCIProcess()
