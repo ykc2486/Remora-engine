@@ -5,6 +5,8 @@
 token: "REPLACE_WITH_YOUR_LICHESS_BOT_TOKEN"    # Must have `bot:play` scope
 url: "https://lichess.org/"
 
+# Before the first start, build the engine in the draw-chess checkout:
+#   uv sync && uv run python scripts/build_engine.py
 engine:
   dir: "/home/ykc2486/draw-chess/.venv/bin"
   name: "draw-chess-uci"
@@ -15,8 +17,8 @@ engine:
 
   # Passed via UCI `setoption` right after engine startup
   uci_options:
-    Backend: "stockfish"    # CPU only, 1 thread. "python"/"cpp" select the Lc0 searches.
-    StockfishPath: "/home/ykc2486/draw-chess/.cache/tools/stockfish/extracted/stockfish/stockfish-linux-x86-64-universal"
+    Backend: "remora"       # Our engine, 1 CPU thread. "stockfish" compares; "python"/"cpp" are Lc0.
+    # RemoraPath: only for a binary outside engine/build/ of the checkout
     NodeScale: 100          # Percent of the node budget: raise for strength, lower for power
     StrictDrawMode: true
     TelemetryLogPath: "/home/ykc2486/draw-chess/runs/engine_games.jsonl"

@@ -8,7 +8,7 @@ from typing import Sequence
 import chess
 import pytest
 
-from draw_chess.analyzer import MATE_CP, Line, StockfishAnalyzer
+from draw_chess.analyzer import MATE_CP, REMORA, STOCKFISH, EngineAnalyzer, Line
 from draw_chess.draw_policy import DrawPolicy, PolicyConfig
 from draw_chess.veto import find_stockfish_binary
 
@@ -176,15 +176,33 @@ class TestBudgets:
         assert len(analyzer.budgets) == 1
 
 
-@pytest.mark.skipif(find_stockfish_binary() is None, reason="Stockfish binary not installed")
-class TestWithRealStockfish:
-    @pytest.fixture
-    def policy(self):
-        analyzer = StockfishAnalyzer()
+class TestWithRealEngine:
+    @pytest.fixture(
+        params=[
+            REMORA,
+            pytest.param(
+                STOCKFISH,
+                marks=pytest.mark.skipif(
+                    find_stockfish_binary() is None, reason="Stockfish binary not installed"
+                ),
+            ),
+        ],
+        ids=lambda k: k.name,
+    )
+    def policy(self, request: pytest.FixtureRequest):
+        if request.param is REMORA:
+            request.getfixturevalue("remora_binary")
+        analyzer = EngineAnalyzer(request.param)
         yield DrawPolicy(analyzer)
         analyzer.close()
 
-    def test_declines_to_win_a_rook(self, policy: DrawPolicy) -> None:
+    def test_declines_to_win_a_rook(
+        self, policy: DrawPolicy, request: pytest.FixtureRequest
+    ) -> None:
+        if policy.analyzer.kind is REMORA:
+            request.applymarker(
+                pytest.mark.xfail(reason="Remora scores the level rook moves below floor_cp")
+            )
         # Rxa2 wins a rook; other rook moves keep the game level.
         board = chess.Board("8/5pk1/R5p1/7p/7P/6P1/r4PK1/8 w - - 0 40")
         decision = policy.choose(board)

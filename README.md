@@ -1,23 +1,10 @@
 # Draw-Chess (`draw-chess`)
 
-A **draw-seeking** (`鐵血逼和＋嚴格求和`) UCI chess engine. A small policy layer sits on top of a single-threaded, node-budgeted **Stockfish** search and steers every game toward `0.00`. No GPU, no NPU, no model download.
+A **draw-seeking** (`鐵血逼和＋嚴格求和`) UCI chess engine. A small policy layer sits on top of **Remora**, this project's own single-threaded, node-budgeted C++ engine (`engine/`), and steers every game toward `0.00`. No Stockfish, no GPU, no NPU, no model download.
 
 ## Measured Results
 
-Draws / games against Stockfish 19 (`scripts/draw_arena.py`, Ryzen AI 9 465, opponents resign when hopeless):
-
-| Opponent | Previous engine (Lc0 `python` backend on CPU + veto) | Stockfish draw core |
-| --- | ---: | ---: |
-| Elo 1350 | 4 / 8 | 14 / 16 |
-| Elo 2000 | 4 / 4 | 16 / 16 |
-| Elo 2800 | 6 / 8 | 15 / 16 |
-| Elo 3190 | not run | 15 / 16 |
-| Full strength, 200k nodes/move | 0 / 4 | 23 / 24 |
-| **Losses, all games** | **6 / 24** | **0 / 88** |
-| **CPU time per move** | **about 2,300 ms** | **83 to 230 ms** |
-| **Install size (Linux)** | **2.4 GB** | **59 MB + Stockfish** |
-
-The 5 undrawn games of the new core are 2 wins (Elo 1350) and 3 that hit the ply limit. The previous engine was not measured on a GPU, where its search is deeper.
+Draw rate and CPU time per move of the Remora core have not been measured yet.
 
 ---
 
@@ -71,12 +58,22 @@ cd draw-chess
 uv sync --dev
 ```
 
-### Stockfish (required)
-Download the official release into `.cache/tools/`, or put `stockfish` on `PATH`, or set the `StockfishPath` option:
+### Build Remora (required)
+Needs CMake and a C++20 compiler: GCC or Clang on Linux (`sudo apt install build-essential cmake`), Visual Studio Build Tools with "Desktop development with C++" plus CMake on Windows.
 
 ```bash
-uv run python scripts/benchmark.py --fetch-only
+uv run python scripts/build_engine.py
 ```
+
+It prints the binary's path (under `engine/build/`), where the bot finds it by itself; `RemoraPath` points elsewhere. The GCC/Clang build is tuned to the machine that builds it, and the MSVC build needs a CPU with AVX2. Run the command again after every update that touches `engine/`.
+
+### Upgrading from the Stockfish backend
+1. `git pull`, then `uv sync` (add `--extra nn` if you also use the Lc0 backends).
+2. `uv run python scripts/build_engine.py`
+3. In `config.yml` or your GUI, set `Backend` to `remora` (or delete the line) and delete `StockfishPath`.
+4. Restart the bot.
+
+To compare the two, set `Backend=stockfish`. That backend alone needs Stockfish: `uv run python scripts/benchmark.py --fetch-only`, or `stockfish` on `PATH`, or the `StockfishPath` option.
 
 ### Optional Extras
 - **Lc0 backends (ONNX Runtime + CUDA / OpenVINO wheels, about 2.3 GB on Linux)**: `uv sync --dev --extra nn`
@@ -150,8 +147,9 @@ uv run draw-chess-uci
 
 | Option | Type | Default | Description |
 | --- | --- | --- | --- |
-| `Backend` | `combo` | `stockfish` (`stockfish` / `python` / `cpp`) | Draw core described above, or one of the Lc0 searches. |
-| `StockfishPath` | `string` | auto-detected | Stockfish binary. `VetoStockfishPath` sets the same value. |
+| `Backend` | `combo` | `remora` (`remora` / `stockfish` / `python` / `cpp`) | Draw core described above on Remora or on Stockfish, or one of the Lc0 searches. |
+| `RemoraPath` | `string` | the build in `engine/build/` | Remora binary. |
+| `StockfishPath` | `string` | auto-detected | Stockfish binary, for `Backend=stockfish` and the veto. `VetoStockfishPath` sets the same value. |
 | `NodeScale` | `spin` | `100` (`10..1000`) | Percent applied to every node budget. Raise for strength, lower for power. |
 | `StrictDrawMode` | `check` | `true` | Enables relentless draw-seeking & 1-ply immediate draw forcing. Set `false` for standard win-maximizing play (`v_our`). |
 | `DrawThreshold` | `string` (float) | `"0.30"` | Lower bound on $v_{\text{our}} = P(\text{our}) - P(\text{opp})$ for Zone 1. Higher values keep seeking draws even when slightly worse; lower values switch earlier to survival tie-breaking. |
@@ -162,7 +160,7 @@ uv run draw-chess-uci
 
 `DrawThreshold`, `LambdaVal`, `Threads`, `ModelPath`, `SearchAlgorithm` and the `Veto*` options (except the path) affect the Lc0 backends only.
 
-The Stockfish core treats clock time, `go movetime` and `go nodes` as caps on its own budget. It ignores `go depth`; use `NodeScale` instead.
+The draw core treats clock time, `go movetime` and `go nodes` as caps on its own budget. It ignores `go depth`; use `NodeScale` instead.
 
 ### Tuning Recommendations (Lc0 Backends)
 - **Maximum Fortress / Simplification (`DrawThreshold=0.35`, `LambdaVal=0.70`, `StrictDrawMode=true`)**: Aggressively trades pieces and repeats positions even when clearly ahead.
@@ -173,7 +171,7 @@ The Stockfish core treats clock time, `go movetime` and `go nodes` as caps on it
 
 ## 5. Chess GUI Integration (CuteChess / Arena / Nibbler)
 
-Point your chess GUI to the `.venv` UCI executable directly and set `StockfishPath` to the absolute path of your Stockfish binary. Without it, Stockfish is looked up on `PATH` and in `.cache/tools/` under the working directory, so the engine only starts from the project root:
+Build Remora, then point your chess GUI to the `.venv` UCI executable directly. No engine path needs to be set:
 
 - **Linux binary**: `/path/to/draw-chess/.venv/bin/draw-chess-uci`
 - **Windows binary**: `C:\path\to\draw-chess\.venv\Scripts\draw-chess-uci.exe`
@@ -183,16 +181,16 @@ Point your chess GUI to the `.venv` UCI executable directly and set `StockfishPa
 2. **Command**: `/path/to/draw-chess/.venv/bin/draw-chess-uci` (or `.exe` on Windows)
 3. **Working Directory**: `/path/to/draw-chess`
 4. **Protocol**: `UCI`
-5. Set `StockfishPath` (and `NodeScale` if you like) under **Configure**.
+5. Set `NodeScale` under **Configure** if you like.
 
 ### Arena Chess GUI
 1. **Engines → Install New Engine** → select `.venv\Scripts\draw-chess-uci.exe` (Windows) or `.venv/bin/draw-chess-uci` (Linux).
 2. Choose **UCI** protocol when prompted.
-3. Open **Engines → Engine 1 → Configure** to set `StockfishPath` and adjust `NodeScale`.
+3. Open **Engines → Engine 1 → Configure** to adjust `NodeScale`.
 
 ### Nibbler
 1. **Engine → Choose Engine** → select `.venv/bin/draw-chess-uci` (or `.exe` on Windows).
-2. Set `StockfishPath` via **Engine → Set Option**.
+2. Adjust `NodeScale` via **Engine → Set Option** if you like.
 
 The Lc0 backends also need `Backend`, an absolute `ModelPath`, and optionally `LambdaVal` / `DrawThreshold` / `Threads`.
 
@@ -202,7 +200,7 @@ The Lc0 backends also need `Backend`, an absolute `ModelPath`, and optionally `L
 
 ### `scripts/draw_arena.py`: draw rate against compute
 
-Plays games in parallel from 12 balanced openings, lets opponents resign when hopeless, and reports CPU time per move:
+Plays games in parallel from 12 balanced openings, lets opponents resign when hopeless, and reports CPU time per move. Stockfish is needed here as the sparring opponent only (`--stockfish PATH`):
 
 ```bash
 uv run python scripts/draw_arena.py --opponents 1350,2000,2800,full:200000 --games 12

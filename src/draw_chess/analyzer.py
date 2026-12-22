@@ -1,13 +1,14 @@
-"""Node-budgeted, single-threaded Stockfish analysis: the only compute the default backend uses."""
+"""Node-budgeted, single-threaded UCI engine analysis: the only compute the default backend uses."""
 
 from __future__ import annotations
 
 import logging
+import os
 import threading
 from concurrent.futures import CancelledError
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 import chess
 import chess.engine
@@ -22,8 +23,42 @@ MATE_CP = 30_000
 _CRASHED = (chess.engine.EngineTerminatedError, CancelledError)
 
 
-class StockfishUnavailable(RuntimeError):
-    """Stockfish died and could not be restarted."""
+REMORA_BUILD_DIR = Path(__file__).resolve().parents[2] / "engine" / "build"
+
+
+def find_remora_binary() -> Path | None:
+    """The Remora binary that scripts/build_engine.py produces, if it has been built."""
+    name = "remora.exe" if os.name == "nt" else "remora"
+    # Multi-config generators (Visual Studio) add the Release directory.
+    for candidate in (REMORA_BUILD_DIR / "Release" / name, REMORA_BUILD_DIR / name):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class EngineKind:
+    """A UCI engine the analyzer can drive: how to find it and what to tell the user without it."""
+
+    name: str
+    find: Callable[[], Path | None]
+    path_option: str
+    setup_command: str
+
+
+REMORA = EngineKind(
+    "Remora", find_remora_binary, "RemoraPath", "uv run python scripts/build_engine.py"
+)
+STOCKFISH = EngineKind(
+    "Stockfish",
+    lambda: find_stockfish_binary(),
+    "StockfishPath",
+    "uv run python scripts/benchmark.py --fetch-only",
+)
+
+
+class EngineUnavailable(RuntimeError):
+    """The engine died and could not be restarted."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,10 +70,11 @@ class Line:
     depth: int
 
 
-class StockfishAnalyzer:
-    """Lazily started Stockfish process that survives a crash by restarting once per call."""
+class EngineAnalyzer:
+    """Lazily started engine process that survives a crash by restarting once per call."""
 
-    def __init__(self, path: str | Path | None = None) -> None:
+    def __init__(self, kind: EngineKind = REMORA, path: str | Path | None = None) -> None:
+        self.kind = kind
         self.path = path
         self.nodes_searched = 0
         self._engine: chess.engine.SimpleEngine | None = None
@@ -53,18 +89,18 @@ class StockfishAnalyzer:
         if self._engine is not None:
             return
         if self.path is not None and not Path(self.path).is_file():
-            raise FileNotFoundError(f"StockfishPath is not a file: {self.path}")
-        binary = find_stockfish_binary(self.path)
+            raise FileNotFoundError(f"{self.kind.path_option} is not a file: {self.path}")
+        binary = self.path or self.kind.find()
         if binary is None:
             raise FileNotFoundError(
-                "Stockfish binary not found. Set the StockfishPath option or run "
-                "`uv run python scripts/benchmark.py --fetch-only`."
+                f"{self.kind.name} binary not found. Run `{self.kind.setup_command}` "
+                f"or set the {self.kind.path_option} option."
             )
         engine = chess.engine.SimpleEngine.popen_uci(str(binary))
         # One thread is the most strength per joule; 16 MB is ample at these node budgets.
         engine.configure({"Threads": 1, "Hash": 16})
         self._engine = engine
-        logger.info("Started Stockfish core: %s", binary)
+        logger.info("Started %s core: %s", self.kind.name, binary)
 
     def new_game(self) -> None:
         self._game = object()
@@ -101,12 +137,12 @@ class StockfishAnalyzer:
         try:
             infos = self._run(board, limit, multipv, root_moves, stop_event)
         except _CRASHED:
-            logger.warning("Stockfish process died; restarting it")
+            logger.warning("%s process died; restarting it", self.kind.name)
             self.close()
             try:
                 infos = self._run(board, limit, multipv, root_moves, stop_event)
             except (OSError, chess.engine.EngineError, CancelledError) as exc:
-                raise StockfishUnavailable("Stockfish died and could not be restarted") from exc
+                raise EngineUnavailable(f"{self.kind.name} died and could not be restarted") from exc
 
         self.nodes_searched += max((info.get("nodes", 0) for info in infos), default=0)
         lines = [

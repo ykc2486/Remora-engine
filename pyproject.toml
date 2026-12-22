@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "draw-chess"
 version = "0.1.0"
-description = "Draw-seeking chess engine: a policy layer over a small, node-budgeted Stockfish search"
+description = "Draw-seeking chess engine: a policy layer over a small, node-budgeted Remora search"
 requires-python = ">=3.11,<3.13"
 dependencies = [
     "python-chess>=1.999",
@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Lc0 backends (Backend=python/cpp) only; the default Stockfish core needs none of this.
+# Lc0 backends (Backend=python/cpp) only; the default Remora core needs none of this.
 nn = [
     "onnxruntime-gpu[cuda,cudnn]>=1.18; sys_platform == 'linux'",
     "onnxruntime-openvino==1.24.1; sys_platform == 'win32'",
