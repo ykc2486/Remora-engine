@@ -330,7 +330,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
     const Frame& before = frame(ply - 1);
     if (!excluded && !in_check && before.move && before.static_eval != NO_SCORE &&
         !is_noisy(before.pos, before.move)) {
-        const int gain = std::clamp(-4 * (before.static_eval + here.static_eval), -1500, 1500) + 30;
+        const int gain = std::clamp(-3 * (before.static_eval + here.static_eval), -1500, 1500) + 30;
         const int danger = Histories::danger(before.attacked, before.move);
         reinforce(histories_->quiet[~us][danger][before.move.from_to()], gain);
     }
@@ -428,7 +428,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
                 }
                 if (late_depth <= 4 && history < -6000 * depth) continue;
                 if (!pos.see_ge(m, -18 * late_depth * late_depth)) continue;
-            } else if (!pos.see_ge(m, -90 * depth - history / 32)) {
+            } else if (!pos.see_ge(m, -90 * depth - history / 48)) {
                 continue;
             }
         }
@@ -453,7 +453,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
         int verify_depth = new_depth, score = -INFINITE_SCORE;
         bool full_search = !pv_node || count > 1;
         if (depth >= 2 && count > 1 + pv_node) {
-            if (was_pv) reduced_by -= 1024;
+            if (was_pv) reduced_by -= 1500;
             if (cut_node) reduced_by += 1536;
             if (!improving) reduced_by += 512;
             if (frame(ply + 1).pos.in_check()) reduced_by -= 1024;
