@@ -328,7 +328,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
 
         // Null move: if even passing holds beta, a real move will too. Not in zugzwang, which is common
         // with a single piece left; when the stakes are high, a normal search checks the result.
-        if (cut_node && eval >= beta && here.static_eval >= beta + 120 - 20 * depth && !is_mate_score(beta) &&
+        if (eval >= beta && here.static_eval >= beta + 120 - 20 * depth && !is_mate_score(beta) &&
             frame(ply - 1).move && ply >= null_move_ban_ &&
             more_than_one(pos.pieces(us) & ~pos.pieces(PAWN, KING))) {
             const int reduced = depth - (4 + depth / 3 + std::min((eval - beta) / 200, 3));
