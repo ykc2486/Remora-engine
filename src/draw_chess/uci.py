@@ -17,7 +17,7 @@ import chess
 
 from draw_chess.analyzer import REMORA, STOCKFISH, EngineAnalyzer, EngineUnavailable
 from draw_chess.cpp_bridge import CppUCIBridge
-from draw_chess.draw_policy import DrawPolicy, PolicyConfig
+from draw_chess.draw_policy import CONFIGS, DrawPolicy
 from draw_chess.evaluator import Lc0OnnxEvaluator
 from draw_chess.search import (
     SearchConfig,
@@ -553,9 +553,11 @@ class UCISession:
                     active.ponder_release.wait()
                     if active.stopped_before_hit:
                         return
+                    analyzer = self._ensure_analyzer()
                     policy = DrawPolicy(
-                        self._ensure_analyzer(),
-                        PolicyConfig(
+                        analyzer,
+                        replace(
+                            CONFIGS[analyzer.kind],
                             strict_draw=search_cfg.strict_draw_mode,
                             node_scale=self.node_scale / 100.0,
                         ),

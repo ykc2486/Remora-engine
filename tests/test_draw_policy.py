@@ -9,7 +9,7 @@ import chess
 import pytest
 
 from draw_chess.analyzer import MATE_CP, REMORA, STOCKFISH, EngineAnalyzer, Line
-from draw_chess.draw_policy import DrawPolicy, PolicyConfig
+from draw_chess.draw_policy import CONFIGS, DrawPolicy, PolicyConfig
 from draw_chess.veto import find_stockfish_binary
 
 
@@ -158,6 +158,14 @@ class TestRepetition:
         assert decision.move.uci() == "d7d5"
 
 
+    def test_a_repetition_may_score_below_the_steering_floor(self) -> None:
+        # A repetition is already half a draw, so it needs less margin than giving material back.
+        board = board_after("g1f3 g8f6 f3g1")
+        cautious = PolicyConfig(floor_cp=20, repeat_floor_cp=-10)
+        decision, _ = choose({"d7d5": 15, "f6g8": 0}, board, config=cautious)
+        assert decision.move.uci() == "f6g8"
+
+
 class TestBudgets:
     def test_max_nodes_caps_the_total(self) -> None:
         _, analyzer = choose({"e2e4": -150}, max_nodes=50_000)
@@ -193,7 +201,7 @@ class TestWithRealEngine:
         if request.param is REMORA:
             request.getfixturevalue("remora_binary")
         analyzer = EngineAnalyzer(request.param)
-        yield DrawPolicy(analyzer)
+        yield DrawPolicy(analyzer, CONFIGS[request.param])
         analyzer.close()
 
     def test_declines_to_win_a_rook(

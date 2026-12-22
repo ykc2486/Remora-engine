@@ -19,7 +19,7 @@ from typing import Protocol, Sequence
 
 import chess
 
-from draw_chess.analyzer import MATE_CP, Line
+from draw_chess.analyzer import REMORA, STOCKFISH, EngineKind, Line
 
 
 class Analyzer(Protocol):
@@ -48,6 +48,7 @@ class PolicyConfig:
     danger_cp: int = -40  # below this: danger_nodes
     floor_cp: int = -10  # never steer below this
     mate_dodge_floor_cp: int = -300  # ...except to dodge checkmate: who hangs mate in 1 is weak
+    repeat_floor_cp: int = -10  # never repeat below this
     ahead_cp: int = 60  # above this: steer back
     target_cp: int = 25  # a small plus is a safer place to stop than exactly 0
 
@@ -57,6 +58,23 @@ class PolicyConfig:
     survey_nodes: int = 60_000
     verify_nodes: int = 25_000
     max_verifications: int = 5
+
+
+# Remora misjudges more positions than Stockfish and searches faster: spend more nodes, and give
+# an advantage back only down to a score that still leaves room for a mistake.
+CONFIGS: dict[EngineKind, PolicyConfig] = {
+    STOCKFISH: PolicyConfig(),
+    REMORA: PolicyConfig(
+        worried_cp=0,
+        floor_cp=20,
+        ahead_cp=100,
+        target_cp=60,
+        scan_nodes=100_000,
+        worried_nodes=300_000,
+        survey_nodes=150_000,
+        verify_nodes=60_000,
+    ),
+}
 
 
 @dataclass(frozen=True)
@@ -184,12 +202,12 @@ class DrawPolicy:
 
         if not cfg.strict_draw:
             return decide(best, "best")
-        if best.cp <= cfg.floor_cp:
+        if best.cp <= cfg.repeat_floor_cp:
             return decide(best, "defend")
 
         if repeats:
             repeat = budget.search(board, cfg.verify_nodes, root_moves=repeats)
-            if repeat and repeat[0].cp >= cfg.floor_cp:
+            if repeat and repeat[0].cp >= cfg.repeat_floor_cp:
                 return decide(repeat[0], "repeat")
 
         if best.cp <= cfg.ahead_cp:
