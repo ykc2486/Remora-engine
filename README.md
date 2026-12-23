@@ -28,7 +28,7 @@ Remora holds limited-strength opponents but loses most games to full-strength St
      v
  scan, 100k nodes
      |
-     +-- worse than 0.00 ---> 300k nodes; below -0.40 --> 800k ---> best defence
+     +-- worse than 0.00 ---> 300k nodes; below -0.80 --> 800k ---> best defence
      |
      +-- a repeated position is safe (60k check) -----------------> repeat it
      |
@@ -37,7 +37,7 @@ Remora holds limited-strength opponents but loses most games to full-strength St
      +-- ahead --> survey all moves (150k), verify (60k each) ----> safe move nearest +0.60
 ```
 
-- **Compute follows danger.** Most moves cost one 100k-node search. The large budget is spent only in positions that could be lost.
+- **Compute follows danger.** A quiet position costs one 100k-node search. The large budget is spent only in positions that could be lost.
 - **No steering while balanced.** Playing second-best moves to look drawish loses to strong opponents, so steering starts only once there is an advantage to give back.
 - **Being too far ahead is a failure too.** Opponents resign, so the bot returns material early, and it dodges checkmate unless every other move is below -3.00.
 - **Pondering is idle.** `go ponder` waits for `ponderhit` without searching.

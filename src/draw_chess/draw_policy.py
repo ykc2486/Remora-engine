@@ -66,6 +66,7 @@ CONFIGS: dict[EngineKind, PolicyConfig] = {
     STOCKFISH: PolicyConfig(),
     REMORA: PolicyConfig(
         worried_cp=0,
+        danger_cp=-80,  # Black starts at about -60 on Remora's scale
         floor_cp=20,
         ahead_cp=100,
         target_cp=60,
