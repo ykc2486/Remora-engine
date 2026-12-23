@@ -21,6 +21,7 @@ import torch
 FEATURES, TILE = 768, 32
 QA, QB, EVAL_SCALE, WEIGHT_LIMIT = 255, 64, 400, 1.98
 BETA1, BETA2, EPSILON, DECAY = 0.9, 0.999, 1e-8, 0.01
+HALF_SCALE = 128  # lifts gradients well into the range of 16-bit floats, with room for the sums
 DECODED_TOGETHER = 1 << 17  # positions; decoding many batches at once saves GPU calls
 
 
@@ -30,6 +31,7 @@ class Model:
     def __init__(self, hidden: int, outputs: int, device: str) -> None:
         self.hidden, self.outputs, self.steps = hidden, outputs, 0
         self.rows = FEATURES + 1 + 2 * outputs
+        self.large = torch.float16 if device.startswith("cuda") else torch.float32  # products only
         size = self.rows * hidden + TILE
         rng = torch.Generator().manual_seed(20261222)
         self.unrounded = torch.rand(size, generator=rng) * 2 - 1
@@ -59,13 +61,14 @@ class Model:
         """Mean squared error of the expected score; fills `gradient` if given."""
         features, bias, outputs, output_bias = self.split(self.weights)
         size = len(batch.target)
-        active = batch.active.view(2 * size, FEATURES).float()
-        hidden = (active @ features + bias).clamp_(0, 1).view(size, 2 * self.hidden)
+        active = batch.active.view(2 * size, FEATURES).to(self.large)
+        hidden = (active @ features.to(self.large)).float() + bias
+        hidden = hidden.clamp_(0, 1).view(size, 2 * self.hidden)
         squared, output = hidden * hidden, outputs[batch.bucket]
         expected = torch.sigmoid((squared * output).sum(1) + output_bias[batch.bucket])
         miss = expected - batch.target
         if gradient is not None:
-            error = (2 * miss * expected * (1 - expected) / size).unsqueeze(1)
+            error = (2 * miss * expected * (1 - expected)).unsqueeze(1)
             to_features, to_bias, to_outputs, to_output_bias = self.split(gradient)
             chosen = torch.nn.functional.one_hot(batch.bucket, TILE).float()
             to_output_bias.copy_((chosen * error).sum(0))
@@ -73,7 +76,8 @@ class Model:
             # Clamped neurons get none: at 0 because `hidden` is 0, at 1 by the comparison.
             delta = (2 * error * hidden * output * (hidden < 1)).view(2 * size, self.hidden)
             torch.sum(delta, 0, out=to_bias)
-            torch.mm(active.T, delta, out=to_features)
+            to_features.copy_(active.T @ (delta * HALF_SCALE).to(self.large)).div_(HALF_SCALE)
+            gradient.div_(size)
         return (miss * miss).mean()
 
     def step(self, gradient: torch.Tensor, rate: float) -> None:
