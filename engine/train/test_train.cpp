@@ -8,6 +8,7 @@
 
 #include "../tests/check.h"
 #include "dataset.h"
+#include "lc0.h"
 #include "model.h"
 #include "selfplay.h"
 
@@ -58,6 +59,39 @@ void test_records() {
     CHECK(!is_sound(damaged) && !unpack(damaged));
     std::memset(&damaged, 0, sizeof(damaged));
     CHECK(!is_sound(damaged));
+}
+
+// A position with White to move as Lc0 stores it, with a search result of `q`.
+Lc0Position lc0_position(const char* fen, float q, uint16_t best_move) {
+    const Position pos = Position::from_fen(fen).value();
+    Lc0Position result{};
+    result.version = 6;
+    result.input_format = 1;
+    for (Square s = 0; s < 64; ++s)
+        if (pos.piece_on(s) != NO_PIECE) result.planes[pos.piece_on(s)] |= bb(s ^ 7);
+    result.rule50 = uint8_t(pos.rule50());
+    result.best_q = q;
+    result.result_q = 1;
+    result.best_move = best_move;
+    return result;
+}
+
+void test_lc0() {
+    constexpr uint16_t A1B1 = 0, A7A8_QUEEN = 1792;
+    const char* const quiet = "4k3/8/8/3p4/8/8/P7/R3K3 w - - 7 1";
+    const auto record = from_lc0(lc0_position(quiet, 0.5f, A1B1), 9, 1);
+    CHECK(record && without_move_number(*unpack(*record)) == without_move_number(*Position::from_fen(quiet)));
+    // An expected score of 75 % is 400 * ln(3) centipawns.
+    CHECK(record && record->score == 439 && record->result() == 2 && record->game == 9);
+    CHECK(from_lc0(lc0_position(quiet, -0.5f, A1B1), 9, 0.5f)->score == -220);
+    CHECK(from_lc0(lc0_position(quiet, 1, A1B1), 9, 1)->score == 3000);
+
+    CHECK(!from_lc0(lc0_position("4k3/8/8/8/8/8/8/Rn2K3 w - - 0 1", 0, A1B1), 9, 1));     // capture
+    CHECK(!from_lc0(lc0_position("4k3/P7/8/8/8/8/8/4K3 w - - 0 1", 0, A7A8_QUEEN), 9, 1));  // promotion
+    CHECK(!from_lc0(lc0_position("4k3/8/8/8/8/8/4r3/R3K3 w - - 0 1", 0, A1B1), 9, 1));    // in check
+    Lc0Position other = lc0_position(quiet, 0, A1B1);
+    other.input_format = 3;
+    CHECK(!from_lc0(other, 9, 1));
 }
 
 void test_selfplay() {
@@ -276,6 +310,7 @@ int main() {
                            ("remora_train_" + std::to_string(std::random_device{}()));
     std::filesystem::create_directory(directory);
     test_records();
+    test_lc0();
     test_selfplay();
     test_gradients();
     test_quantised(directory.string());
