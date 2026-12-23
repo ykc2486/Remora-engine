@@ -25,7 +25,8 @@ import chess.pgn
 
 from benchmark import _adjudicate_terminal, resolve_draw_chess_cmd, resolve_stockfish
 
-# Short, balanced lines. Two consecutive games share one, with colours swapped.
+# Short, balanced lines. Two consecutive games share one, with colours swapped. Both sides search a fixed
+# number of nodes, so once the lines run out the same games come again: more games prove nothing.
 OPENINGS = [
     "e4 e5 Nf3 Nc6 Bb5 a6",
     "e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6",
@@ -39,6 +40,42 @@ OPENINGS = [
     "d4 Nf6 c4 e6 Nf3 b6 g3 Bb7",
     "d4 d5 c4 c6 Nf3 Nf6 Nc3 dxc4",
     "e4 d5 exd5 Qxd5 Nc3 Qa5",
+    "e4 e5 Nf3 Nf6 Nxe5 d6 Nf3 Nxe4",
+    "e4 e5 Nf3 Nc6 d4 exd4 Nxd4 Nf6",
+    "e4 e5 Nc3 Nf6 f4 d5",
+    "e4 e5 Nf3 Nc6 Nc3 Nf6 Bb5 Bb4",
+    "e4 e5 Nf3 d6 d4 exd4 Nxd4 Nf6",
+    "e4 c5 Nf3 Nc6 d4 cxd4 Nxd4 g6",
+    "e4 c5 Nf3 e6 d4 cxd4 Nxd4 a6",
+    "e4 c5 Nf3 Nc6 Bb5 g6",
+    "e4 c5 c3 d5 exd5 Qxd5 d4 Nf6",
+    "e4 c5 Nc3 Nc6 g3 g6 Bg2 Bg7",
+    "e4 e6 d4 d5 Nd2 Nf6 e5 Nfd7",
+    "e4 e6 d4 d5 e5 c5 c3 Nc6",
+    "e4 e6 d4 d5 exd5 exd5 Nf3 Nf6",
+    "e4 c6 d4 d5 Nc3 dxe4 Nxe4 Bf5",
+    "e4 c6 d4 d5 exd5 cxd5 c4 Nf6",
+    "e4 d6 d4 Nf6 Nc3 g6 Nf3 Bg7",
+    "e4 g6 d4 Bg7 Nc3 d6 Be3 a6",
+    "e4 Nf6 e5 Nd5 d4 d6 Nf3 Bg4",
+    "e4 d5 exd5 Nf6 d4 Nxd5 Nf3 g6",
+    "d4 d5 c4 e6 Nf3 Nf6 g3 Be7",
+    "d4 d5 c4 dxc4 Nf3 Nf6 e3 e6",
+    "d4 d5 c4 c6 cxd5 cxd5 Nc3 Nf6",
+    "d4 d5 Nf3 Nf6 Bf4 c5 e3 Nc6",
+    "d4 d5 c4 e6 Nc3 c5 cxd5 exd5",
+    "d4 Nf6 c4 e6 Nc3 Bb4 e3 O-O",
+    "d4 Nf6 c4 e6 Nc3 Bb4 Qc2 d5",
+    "d4 Nf6 c4 g6 Nc3 d5 cxd5 Nxd5",
+    "d4 Nf6 c4 c5 d5 e6 Nc3 exd5 cxd5 d6",
+    "d4 Nf6 c4 e6 g3 d5 Bg2 dxc4",
+    "d4 Nf6 Bg5 e6 e4 h6 Bxf6 Qxf6",
+    "d4 f5 g3 Nf6 Bg2 e6 Nf3 Be7",
+    "c4 c5 Nf3 Nf6 Nc3 Nc6 g3 d5",
+    "c4 e6 Nf3 d5 g3 Nf6 Bg2 Be7",
+    "c4 Nf6 Nc3 e5 g3 d5 cxd5 Nxd5",
+    "Nf3 d5 c4 c6 b3 Nf6 Bb2 Bf5",
+    "Nf3 Nf6 c4 g6 b4 Bg7 Bb2 O-O",
 ]
 RESIGN_AFTER_MOVES = 4
 
@@ -202,6 +239,8 @@ def main() -> int:
     )
     parser.add_argument("--pgn", type=Path, default=None)
     args = parser.parse_args()
+    if args.games > 2 * len(OPENINGS):
+        parser.error(f"--games: only {2 * len(OPENINGS)} different games per opponent")
 
     stockfish = resolve_stockfish(args.stockfish, Path(".cache/tools/stockfish"), True).resolve()
     options = dict(item.split("=", 1) for item in args.option)

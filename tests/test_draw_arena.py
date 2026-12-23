@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+import chess
 import pytest
 
 from draw_chess.veto import find_stockfish_binary
@@ -28,6 +29,18 @@ def test_opponent_specs() -> None:
 
     assert parse_opponent("1700") == ("Elo 1700", 1700, 60_000)
     assert parse_opponent("full:200000") == ("Full Stockfish, 200k nodes", None, 200_000)
+
+
+def test_openings_are_legal_and_different() -> None:
+    from draw_arena import OPENINGS
+
+    positions = set()
+    for line in OPENINGS:
+        board = chess.Board()
+        for san in line.split():
+            board.push_san(san)
+        positions.add(board.epd())
+    assert len(positions) == len(OPENINGS) >= 48
 
 
 @pytest.mark.skipif(find_stockfish_binary() is None, reason="Stockfish binary not installed")
