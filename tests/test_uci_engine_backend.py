@@ -265,6 +265,20 @@ class TestEngineCrash:
         chosen.finish()
         assert chosen.lines("info depth"), "played a fallback move without searching"
 
+    @pytest.mark.skipif(os.name == "nt", reason="needs /bin/true")
+    def test_a_broken_engine_is_loud_even_without_isready(self) -> None:
+        done = subprocess.run(
+            [sys.executable, "-m", "draw_chess.uci"],
+            input="setoption name RemoraPath value /bin/true\nposition startpos\ngo movetime 500\n",
+            cwd=PROJECT_ROOT,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        assert done.returncode != 0
+        assert "info string error" in done.stdout
+        assert "bestmove" not in done.stdout
+
     @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs pgrep and symlinks")
     def test_exits_loudly_when_the_engine_cannot_come_back(self, backend: str, tmp_path: Path) -> None:
         binary = tmp_path / backend

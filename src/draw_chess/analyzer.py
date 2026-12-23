@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 MATE_CP = 30_000
 
 # python-chess cancels the request instead when the process dies just before it is submitted.
-_CRASHED = (chess.engine.EngineTerminatedError, CancelledError)
+_CRASHED = (chess.engine.EngineError, CancelledError)
 
 
 REMORA_BUILD_DIR = Path(__file__).resolve().parents[2] / "engine" / "build"
@@ -58,7 +58,7 @@ STOCKFISH = EngineKind(
 
 
 class EngineUnavailable(RuntimeError):
-    """The engine died and could not be restarted."""
+    """The engine did not start, or failed twice in a row."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,9 +96,12 @@ class EngineAnalyzer:
                 f"{self.kind.name} binary not found. Run `{self.kind.setup_command}` "
                 f"or set the {self.kind.path_option} option."
             )
-        engine = chess.engine.SimpleEngine.popen_uci(str(binary))
-        # One thread is the most strength per joule; 16 MB is ample at these node budgets.
-        engine.configure({"Threads": 1, "Hash": 16})
+        try:
+            engine = chess.engine.SimpleEngine.popen_uci(str(binary))
+            # One thread is the most strength per joule; 16 MB is ample at these node budgets.
+            engine.configure({"Threads": 1, "Hash": 16})
+        except (OSError, *_CRASHED) as exc:
+            raise EngineUnavailable(f"{self.kind.name} did not start: {binary} ({exc})") from exc
         self._engine = engine
         logger.info("Started %s core: %s", self.kind.name, binary)
 
@@ -141,7 +144,7 @@ class EngineAnalyzer:
             self.close()
             try:
                 infos = self._run(board, limit, multipv, root_moves, stop_event)
-            except (OSError, chess.engine.EngineError, CancelledError) as exc:
+            except (OSError, *_CRASHED) as exc:
                 raise EngineUnavailable(f"{self.kind.name} died and could not be restarted") from exc
 
         self.nodes_searched += max((info.get("nodes", 0) for info in infos), default=0)
@@ -154,6 +157,8 @@ class EngineAnalyzer:
             for info in infos
             if info.get("pv") and "score" in info
         ]
+        # Moves the limit cut off before their first search carry no score of their own.
+        lines = [ln for ln in lines if ln.depth > 0] or lines
         # A node limit can stop mid-iteration and leave the MultiPV lines unsorted.
         lines.sort(key=lambda ln: ln.cp, reverse=True)
         return lines

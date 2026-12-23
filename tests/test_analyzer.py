@@ -11,7 +11,7 @@ from pathlib import Path
 import chess
 import pytest
 
-from draw_chess.analyzer import MATE_CP, REMORA, STOCKFISH, EngineAnalyzer
+from draw_chess.analyzer import MATE_CP, REMORA, STOCKFISH, EngineAnalyzer, EngineUnavailable
 from draw_chess.veto import find_stockfish_binary
 
 needs_stockfish = pytest.mark.skipif(
@@ -103,6 +103,28 @@ def test_stop_interrupts_a_running_search(analyzer: EngineAnalyzer) -> None:
 def test_wrong_explicit_path_raises(kind, tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError, match=f"{kind.path_option} is not a file.*nowhere"):
         EngineAnalyzer(kind, tmp_path / "nowhere").start()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="needs a shell script as the engine")
+def test_an_engine_that_quits_at_once_is_unavailable(tmp_path: Path) -> None:
+    broken = tmp_path / "broken"
+    broken.write_text("#!/bin/sh\nexit 1\n")
+    with pytest.raises(EngineUnavailable, match="broken"):
+        EngineAnalyzer(REMORA, broken).analyse(chess.Board(), 1_000)  # not executable
+    broken.chmod(0o755)
+    with pytest.raises(EngineUnavailable, match="broken"):
+        EngineAnalyzer(REMORA, broken).analyse(chess.Board(), 1_000)
+
+
+def test_moves_the_engine_never_searched_are_left_out(remora_binary: Path) -> None:
+    analyzer = EngineAnalyzer(REMORA)
+    board = chess.Board("r5k1/5ppp/8/8/8/8/5PPP/1Q4K1 w - - 0 1")
+    for nodes in range(1, 60):
+        lines = analyzer.analyse(board, nodes, multipv=board.legal_moves.count())
+        assert lines
+        assert len({line.depth > 0 for line in lines}) == 1, nodes
+        analyzer.new_game()
+    analyzer.close()
 
 
 def test_missing_remora_names_the_build_command(
