@@ -16,6 +16,7 @@ from typing import TextIO
 import chess
 
 from draw_chess.analyzer import REMORA, STOCKFISH, EngineAnalyzer, EngineUnavailable
+from draw_chess.book import DrawBook
 from draw_chess.draw_policy import CONFIGS, DrawPolicy
 from draw_chess.time_manager import DynamicTimeManager, TimeDecision
 
@@ -26,6 +27,7 @@ logger = logging.getLogger("draw_chess.uci")
 class _GoConfig:
     strict_draw_mode: bool = True
     movetime_ms: int = 0
+    our_time_ms: int = 0
     max_nodes: int = 0
     infinite: bool = False
     is_ponder: bool = False
@@ -58,6 +60,10 @@ class UCISession:
         self.board = chess.Board()
         self.strict_draw_mode: bool = True
         self.backend: str = "remora"  # "remora" (default) or "stockfish" (comparison)
+        self.threads: int = 1
+        self.hash_mb: int = 16
+        self.own_book: bool = True
+        self.book_path: str = ""
         self.node_scale: int = 100
         self.remora_path: str = ""
         self.stockfish_path: str = ""
@@ -65,6 +71,7 @@ class UCISession:
         self.ponder_enabled: bool = False
 
         self._analyzer: EngineAnalyzer | None = None
+        self._book: DrawBook | None = None
         self._time_manager = DynamicTimeManager()
         self._active: _ActiveSearch | None = None
 
@@ -84,12 +91,28 @@ class UCISession:
     def _ensure_analyzer(self) -> EngineAnalyzer:
         kind = REMORA if self.backend == "remora" else STOCKFISH
         path = (self.remora_path if kind is REMORA else self.stockfish_path) or None
-        if self._analyzer is None or self._analyzer.kind is not kind or self._analyzer.path != path:
+        if (
+            self._analyzer is None
+            or self._analyzer.kind is not kind
+            or self._analyzer.path != path
+            or self._analyzer.threads != self.threads
+            or self._analyzer.hash_mb != self.hash_mb
+        ):
             if self._analyzer is not None:
                 self._analyzer.close()
-            self._analyzer = EngineAnalyzer(kind, path)
+            self._analyzer = EngineAnalyzer(
+                kind, path, threads=self.threads, hash_mb=self.hash_mb
+            )
         self._analyzer.start()
         return self._analyzer
+
+    def _ensure_book(self) -> DrawBook:
+        target = Path(self.book_path) if self.book_path else None
+        if self._book is None or (target is not None and self._book.path != target):
+            if self._book is not None:
+                self._book.close()
+            self._book = DrawBook(target)
+        return self._book
 
     def _stop_active_search(self) -> None:
         active = self._active
@@ -124,6 +147,11 @@ class UCISession:
         )
         self._send(f"option name RemoraPath type string default {self.remora_path}")
         self._send(f"option name StockfishPath type string default {self.stockfish_path}")
+        self._send(f"option name Threads type spin default {self.threads} min 1 max 16")
+        self._send(f"option name Hash type spin default {self.hash_mb} min 1 max 4096")
+        own_book_def = "true" if self.own_book else "false"
+        self._send(f"option name OwnBook type check default {own_book_def}")
+        self._send(f"option name BookPath type string default {self.book_path}")
         self._send(f"option name NodeScale type spin default {self.node_scale} min 10 max 1000")
         self._send(f"option name TelemetryLogPath type string default {self.telemetry_log_path}")
         ponder_def = "true" if self.ponder_enabled else "false"
@@ -174,6 +202,17 @@ class UCISession:
                 self.remora_path = opt_val
             elif opt_name == "stockfishpath":
                 self.stockfish_path = opt_val
+            elif opt_name == "threads":
+                self.threads = max(1, min(16, int(opt_val)))
+            elif opt_name == "hash":
+                self.hash_mb = max(1, min(4096, int(opt_val)))
+            elif opt_name == "ownbook":
+                self.own_book = opt_val.lower() in ("true", "1", "yes", "on")
+            elif opt_name == "bookpath":
+                self.book_path = opt_val
+                if self._book is not None:
+                    self._book.close()
+                    self._book = None
             elif opt_name == "nodescale":
                 self.node_scale = max(10, min(1000, int(opt_val)))
             elif opt_name == "telemetrylogpath":
@@ -258,6 +297,7 @@ class UCISession:
                 i += 1
 
         movetime_ms = 0
+        our_time_ms = 0
         max_nodes = nodes or 0
         time_decision: TimeDecision | None = None
 
@@ -271,6 +311,7 @@ class UCISession:
             our_inc = winc if self.board.turn == chess.WHITE else binc
             if our_time is None:
                 our_time = 10_000
+            our_time_ms = our_time
             time_decision = self._time_manager.allocate(self.board, our_time, our_inc)
             movetime_ms = time_decision.movetime_ms
 
@@ -278,6 +319,7 @@ class UCISession:
             _GoConfig(
                 strict_draw_mode=self.strict_draw_mode,
                 movetime_ms=movetime_ms,
+                our_time_ms=our_time_ms,
                 max_nodes=max_nodes,
                 infinite=infinite,
                 is_ponder=is_ponder,
@@ -305,6 +347,33 @@ class UCISession:
                 active.ponder_release.wait()
                 if active.stopped_before_hit:
                     return
+
+                if self.own_book and not go_cfg.infinite and go_cfg.max_nodes == 0:
+                    book_mv = self._ensure_book().choose(board_snapshot)
+                    if book_mv is not None:
+                        best_mv = book_mv
+                        self._send(
+                            f"info depth 0 nodes 0 score cp 0 pv {best_mv.uci()} string book"
+                        )
+                        self._log_telemetry(
+                            {
+                                "ts": dt.datetime.now(dt.timezone.utc).isoformat(),
+                                "backend": self.backend,
+                                "fen": board_snapshot.fen(),
+                                "ply": len(board_snapshot.move_stack),
+                                "piece_count": len(board_snapshot.piece_map()),
+                                "bestmove": best_mv.uci(),
+                                "eval_cp": 0,
+                                "depth": 0,
+                                "nodes": 0,
+                                "stage": "book",
+                                "alloc_ms": go_cfg.movetime_ms,
+                                "time_regime": time_decision.regime if time_decision else "fixed",
+                                "time_reason": "own_book",
+                            }
+                        )
+                        return
+
                 analyzer = self._ensure_analyzer()
                 policy = DrawPolicy(
                     analyzer,
@@ -317,6 +386,7 @@ class UCISession:
                 decision = policy.choose(
                     board_snapshot,
                     movetime_ms=go_cfg.movetime_ms,
+                    our_time_ms=go_cfg.our_time_ms,
                     max_nodes=go_cfg.max_nodes,
                     stop_event=active.stop_event,
                 )
@@ -408,6 +478,9 @@ class UCISession:
         if self._analyzer is not None:
             self._analyzer.close()
             self._analyzer = None
+        if self._book is not None:
+            self._book.close()
+            self._book = None
 
 
 def _configure_logging(log_file: str | None) -> None:

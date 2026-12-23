@@ -17,8 +17,11 @@ engine:
 
   # Passed via UCI `setoption` right after engine startup
   uci_options:
-    Backend: "remora"       # Our C++20 NNUE engine, 1 CPU thread ("stockfish" for comparison).
+    Backend: "remora"       # Our C++20 NNUE engine ("stockfish" for comparison).
     # RemoraPath: only for a binary outside engine/build/ of the checkout
+    Threads: 4              # Lazy SMP search threads (1..16)
+    Hash: 64                # Transposition table size in MB
+    OwnBook: true           # Built-in curated drawish Polyglot opening book
     NodeScale: 100          # Percent of the node budget: raise for strength, lower for power
     StrictDrawMode: true
     TelemetryLogPath: "/home/ykc2486/draw-chess/runs/engine_games.jsonl"
@@ -35,7 +38,8 @@ engine:
     max_retries: 2
     max_depth: 12
     lichess_opening_explorer:
-      enabled: true
+      # Disabled so our built-in curated drawish book (OwnBook: true) drives openings.
+      enabled: false
       min_time: 20
       max_time: 10800
       source: "masters"

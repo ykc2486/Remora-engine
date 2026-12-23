@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <thread>
 
 #include "movepick.h"
 
@@ -88,12 +89,21 @@ const ReversibleMoves& reversible_moves() {
 
 Searcher::Searcher(size_t hash_mb) : root_(Position::startpos()) { set_hash(hash_mb); }
 
-void Searcher::set_hash(size_t mb) { table_.resize(mb); }
+void Searcher::set_hash(size_t mb) { table_->resize(mb); }
+
+void Searcher::set_threads(int threads) {
+    threads_ = std::clamp(threads, 1, 16);
+    helpers_.clear();
+}
 
 void Searcher::new_game() {
-    table_.clear();
+    table_->clear();
     histories_->clear();
     for (Frame& f : frames_) f.killer = Move();
+    for (auto& h : helpers_) {
+        h->histories_->clear();
+        for (Frame& f : h->frames_) f.killer = Move();
+    }
 }
 
 void Searcher::set_position(const Position& root, std::vector<Key> history) {
@@ -107,8 +117,29 @@ int64_t Searcher::elapsed_ms() const {
         .count();
 }
 
+void Searcher::flush_nodes() {
+    if (shared_nodes_ && nodes_ > flushed_nodes_) {
+        shared_nodes_->fetch_add(nodes_ - flushed_nodes_, std::memory_order_relaxed);
+        flushed_nodes_ = nodes_;
+    }
+}
+
 bool Searcher::out_of_budget() {
     if (aborted_) return true;
+    if (shared_nodes_) {
+        if ((nodes_ & 1023) == 0) {
+            flush_nodes();
+            const uint64_t total = shared_nodes_->load(std::memory_order_relaxed);
+            if ((limits_.nodes && total >= limits_.nodes) ||
+                stop_.load(std::memory_order_relaxed) ||
+                (shared_stop_ && shared_stop_->load(std::memory_order_relaxed)) ||
+                (limits_.movetime_ms && elapsed_ms() >= limits_.movetime_ms)) {
+                aborted_ = true;
+                if (shared_stop_) shared_stop_->store(true, std::memory_order_relaxed);
+            }
+        }
+        return aborted_;
+    }
     if (limits_.nodes && nodes_ >= limits_.nodes) aborted_ = true;
     if ((nodes_ & 1023) == 0 && (stop_.load(std::memory_order_relaxed) ||
                                  (limits_.movetime_ms && elapsed_ms() >= limits_.movetime_ms)))
@@ -182,7 +213,7 @@ void Searcher::enter(int ply, Move m) {
         next.reversible = 0;
     }
     keys_[game_length_ + size_t(ply + 1)] = next.pos.key();
-    table_.prefetch(next.pos.key());
+    table_->prefetch(next.pos.key());
 }
 
 void Searcher::reward_quiet(int ply, Bitboard attacked, Move m, int bonus) {
@@ -216,7 +247,7 @@ int Searcher::quiescence(int alpha, int beta, int ply) {
         if (alpha >= beta) return alpha;
     }
 
-    const HashEntry known = table_.probe(pos.key());
+    const HashEntry known = table_->probe(pos.key());
     const int known_score = from_table(known, ply, pos.rule50());
     if (!pv_node && known_score != NO_SCORE && pos.rule50() < 90 && settles(known.bound(), known_score, beta))
         return known_score;
@@ -229,7 +260,7 @@ int Searcher::quiescence(int alpha, int beta, int ply) {
             settles(known.bound(), known_score, best + 1))
             best = known_score;
         if (best >= beta) {
-            if (known.bound() == NO_BOUND) table_.store(pos.key(), Move(), best, raw_eval, 0, LOWER, false);
+            if (known.bound() == NO_BOUND) table_->store(pos.key(), Move(), best, raw_eval, 0, LOWER, false);
             return best;
         }
         alpha = std::max(alpha, best);
@@ -265,8 +296,8 @@ int Searcher::quiescence(int alpha, int beta, int ply) {
         if (score >= beta) break;
         alpha = score;
     }
-    table_.store(pos.key(), best_move, to_table(best, ply), raw_eval, 0, best >= beta ? LOWER : UPPER,
-                 known.was_pv());
+    table_->store(pos.key(), best_move, to_table(best, ply), raw_eval, 0, best >= beta ? LOWER : UPPER,
+                  known.was_pv());
     return can_draw ? std::max(best, DRAW) : best;
 }
 
@@ -297,7 +328,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
         if (alpha >= beta) return alpha;
     }
 
-    const HashEntry known = table_.probe(pos.key());
+    const HashEntry known = table_->probe(pos.key());
     const int known_score = from_table(known, ply, pos.rule50());
     const bool was_pv = pv_node || known.was_pv();
     Move hash_move = Move::from_raw(known.move);
@@ -384,7 +415,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
             leave();
             if (aborted_) return 0;
             if (score >= raised_beta) {
-                table_.store(pos.key(), m, to_table(score, ply), raw_eval, depth - 3, LOWER, was_pv);
+                table_->store(pos.key(), m, to_table(score, ply), raw_eval, depth - 3, LOWER, was_pv);
                 return is_mate_score(score) ? score : score - 120;
             }
         }
@@ -512,7 +543,7 @@ int Searcher::search_node(int alpha, int beta, int depth, int ply, bool cut_node
         if (!in_check && !(best_move && is_noisy(pos, best_move)) && !is_mate_score(best) &&
             settles(bound, best, here.static_eval + 1))
             histories_->learn_correction(pos, here.line_correction, best - here.static_eval, depth);
-        table_.store(pos.key(), best_move, to_table(best, ply), raw_eval, depth, bound, was_pv);
+        table_->store(pos.key(), best_move, to_table(best, ply), raw_eval, depth, bound, was_pv);
     }
     return can_draw ? std::max(best, DRAW) : best;
 }
@@ -575,13 +606,14 @@ bool Searcher::aspire(int depth, size_t first, size_t last) {
     }
 }
 
-std::vector<RootLine> Searcher::search(const Limits& limits, const Callback& on_iteration) {
+std::vector<RootLine> Searcher::search_single(const Limits& limits, const Callback& on_iteration, int thread_id) {
     limits_ = limits;
     start_ = std::chrono::steady_clock::now();
     nodes_ = 0;
+    flushed_nodes_ = 0;
     aborted_ = false;
     null_move_ban_ = 0;
-    table_.next_generation();
+    if (thread_id == 0) table_->next_generation();
     evaluator_.reset(root_);
     const int root_eval = evaluator_.evaluate(root_);
 
@@ -606,6 +638,12 @@ std::vector<RootLine> Searcher::search(const Limits& limits, const Callback& on_
     }
     if (root_lines_.empty()) return {};
 
+    // Helper threads diversify root move ordering slightly so they explore different subtrees.
+    if (thread_id > 0 && root_lines_.size() > 1) {
+        const size_t shift = size_t(thread_id) % root_lines_.size();
+        std::rotate(root_lines_.begin(), root_lines_.begin() + std::ptrdiff_t(shift), root_lines_.end());
+    }
+
     const size_t total = root_lines_.size();
     const size_t count = std::min(total, size_t(std::max(1, limits.multipv)));
     std::vector<RootLine> best(count);
@@ -616,19 +654,70 @@ std::vector<RootLine> Searcher::search(const Limits& limits, const Callback& on_
         std::copy(root_lines_.begin(), end, best.begin());
     };
 
-    for (int depth = 1; depth <= std::min(limits.depth, MAX_PLY - 1); ++depth) {
+    const int max_d = std::min(limits.depth, MAX_PLY - 1);
+    for (int depth = 1; depth <= max_d; ++depth) {
+        // Helper threads stagger depths for Lazy SMP diversity.
+        if (thread_id > 0 && depth > 1 && ((depth + thread_id) & 1) == 0) continue;
         // If every move is wanted, each gets a search of its own instead of competing with the others.
         for (size_t i = 0; i < count && aspire(depth, i, count == total ? i + 1 : total); ++i) {
         }
         if (aborted_) break;
         collect();
-        if (on_iteration) on_iteration(best);
+        if (thread_id == 0 && on_iteration) on_iteration(best);
         // Pruning can hide the shortest mate for a while, so look twice as deep before settling for one.
         const int score = best[0].score;
         if (count == 1 && is_mate_score(score) && 2 * (MATE - std::abs(score)) <= depth) break;
     }
     collect();
+    flush_nodes();
     return best;
+}
+
+std::vector<RootLine> Searcher::search(const Limits& limits, const Callback& on_iteration) {
+    if (threads_ <= 1) {
+        shared_stop_ = nullptr;
+        shared_nodes_ = nullptr;
+        return search_single(limits, on_iteration, 0);
+    }
+
+    // Ensure helper Searchers exist and share our lockless HashTable.
+    const size_t need = size_t(threads_ - 1);
+    while (helpers_.size() < need) {
+        auto h = std::make_unique<Searcher>(1);
+        h->table_ = table_;
+        helpers_.push_back(std::move(h));
+    }
+
+    std::atomic<bool> smp_stop{stop_.load(std::memory_order_relaxed)};
+    std::atomic<uint64_t> smp_nodes{0};
+    shared_stop_ = &smp_stop;
+    shared_nodes_ = &smp_nodes;
+
+    std::vector<std::thread> workers;
+    workers.reserve(need);
+    const std::vector<Key> base_keys(keys_.begin(), keys_.begin() + std::ptrdiff_t(game_length_));
+    for (size_t i = 0; i < need; ++i) {
+        Searcher* h = helpers_[i].get();
+        h->table_ = table_;
+        h->shared_stop_ = &smp_stop;
+        h->shared_nodes_ = &smp_nodes;
+        h->stop_.store(false, std::memory_order_relaxed);
+        h->set_position(root_, base_keys);
+        workers.emplace_back([h, limits, tid = int(i + 1)] {
+            h->search_single(limits, {}, tid);
+        });
+    }
+
+    auto result = search_single(limits, on_iteration, 0);
+    smp_stop.store(true, std::memory_order_relaxed);
+    for (auto& t : workers) {
+        if (t.joinable()) t.join();
+    }
+
+    nodes_ = smp_nodes.load(std::memory_order_relaxed);
+    shared_stop_ = nullptr;
+    shared_nodes_ = nullptr;
+    return result;
 }
 
 }  // namespace remora

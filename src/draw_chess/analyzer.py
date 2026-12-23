@@ -92,9 +92,18 @@ class Line:
 class EngineAnalyzer:
     """Lazily started engine process that survives a crash by restarting once per call."""
 
-    def __init__(self, kind: EngineKind, path: str | Path | None = None) -> None:
+    def __init__(
+        self,
+        kind: EngineKind,
+        path: str | Path | None = None,
+        *,
+        threads: int = 1,
+        hash_mb: int = 16,
+    ) -> None:
         self.kind = kind
         self.path = path
+        self.threads = max(1, int(threads))
+        self.hash_mb = max(1, int(hash_mb))
         self.nodes_searched = 0
         self._engine: chess.engine.SimpleEngine | None = None
         self._game = object()
@@ -117,12 +126,17 @@ class EngineAnalyzer:
             )
         try:
             engine = chess.engine.SimpleEngine.popen_uci(str(binary))
-            # One thread is the most strength per joule; 16 MB is ample at these node budgets.
-            engine.configure({"Threads": 1, "Hash": 16})
+            engine.configure({"Threads": self.threads, "Hash": self.hash_mb})
         except (OSError, *_CRASHED) as exc:
             raise EngineUnavailable(f"{self.kind.name} did not start: {binary} ({exc})") from exc
         self._engine = engine
-        logger.info("Started %s core: %s", self.kind.name, binary)
+        logger.info(
+            "Started %s core: %s (threads=%d, hash=%dMB)",
+            self.kind.name,
+            binary,
+            self.threads,
+            self.hash_mb,
+        )
 
     def new_game(self) -> None:
         self._game = object()

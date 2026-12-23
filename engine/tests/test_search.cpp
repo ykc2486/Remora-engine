@@ -84,15 +84,15 @@ void test_hash_table() {
     table.store(key, Move(1, 18), 99, 45, 1, LOWER, false);  // a shallow result only updates the move
     CHECK(table.probe(key).depth == 8 && table.probe(key).move == Move(1, 18).raw());
 
-    // Keys that differ only in the low half share a bucket of five. The shallowest entry goes first...
+    // Keys that differ only in the low half share a bucket of four. The shallowest entry goes first...
     table.clear();
-    for (Key i = 1; i <= 6; ++i) table.store(i, Move(0, 1), int(i), 0, i == 3 ? 1 : 10, EXACT, false);
-    for (Key i = 1; i <= 6; ++i) CHECK((table.probe(i).bound() == EXACT) == (i != 3));
+    for (Key i = 1; i <= 5; ++i) table.store(i, Move(0, 1), int(i), 0, i == 3 ? 1 : 10, EXACT, false);
+    for (Key i = 1; i <= 5; ++i) CHECK((table.probe(i).bound() == EXACT) == (i != 3));
     // ...and results of old searches go before new ones, even if they are deeper.
     table.next_generation();
     table.next_generation();
-    for (Key i = 11; i <= 15; ++i) table.store(i, Move(0, 1), 0, 0, 2, EXACT, false);
-    for (Key i = 11; i <= 15; ++i) CHECK(table.probe(i).bound() == EXACT);
+    for (Key i = 11; i <= 14; ++i) table.store(i, Move(0, 1), 0, 0, 2, EXACT, false);
+    for (Key i = 11; i <= 14; ++i) CHECK(table.probe(i).bound() == EXACT);
 }
 
 void test_move_picker() {
@@ -372,6 +372,49 @@ void test_determinism() {
     CHECK(b.search(nodes(30000))[0].pv == first[0].pv);
 }
 
+void test_lazy_smp() {
+    Searcher searcher(16);
+    searcher.set_threads(4);
+    CHECK(searcher.threads() == 4);
+
+    // Mate in 2 with 4 threads.
+    searcher.set_position(*Position::from_fen("7k/8/8/8/8/8/R7/1R4K1 w - - 0 1"));
+    const auto mate_lines = searcher.search(nodes(200000));
+    CHECK(!mate_lines.empty() && mate_lines[0].score == MATE - 3);
+
+    // MultiPV + timed search with 4 threads returns legal PVs and respects time limit.
+    const Position mid = *Position::from_fen(POSITIONS[4]);
+    searcher.set_position(mid);
+    Limits timed;
+    timed.movetime_ms = 80;
+    timed.multipv = 3;
+    const auto lines = searcher.search(timed);
+    CHECK(lines.size() == 3);
+    CHECK(searcher.elapsed_ms() >= 70 && searcher.elapsed_ms() < 250);
+    CHECK(searcher.nodes() > 10000);
+    for (const RootLine& line : lines) {
+        Position end = mid;
+        CHECK(!line.pv.empty());
+        for (Move m : line.pv) {
+            CHECK(end.is_legal(m));
+            end.make_move(m);
+        }
+    }
+
+    // External stop() cleanly terminates all 4 threads.
+    searcher.allow_search();
+    std::atomic<int64_t> stopped_at{0};
+    std::thread stopper([&] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+        stopped_at = searcher.elapsed_ms();
+        searcher.stop();
+    });
+    searcher.search(Limits{});
+    const int64_t ended_at = searcher.elapsed_ms();
+    stopper.join();
+    CHECK(ended_at - stopped_at < 50);
+}
+
 }  // namespace
 
 int main() {
@@ -389,6 +432,7 @@ int main() {
     test_multipv_and_root_moves();
     test_survey_sees_mates();
     test_determinism();
+    test_lazy_smp();
     std::printf(failures ? "%d checks failed\n" : "search: all checks passed\n", failures);
     return failures != 0;
 }

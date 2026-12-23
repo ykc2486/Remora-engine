@@ -48,8 +48,9 @@ Move parse_move(const Position& pos, const std::string& text) {
     return Move();
 }
 
-void bench(int depth) {
-    Searcher searcher(16);
+void bench(int depth, int threads) {
+    Searcher searcher(threads > 1 ? 64 : 16);
+    searcher.set_threads(threads);
     uint64_t nodes = 0;
     const auto start = std::chrono::steady_clock::now();
     for (const char* fen : BENCH_FENS) {
@@ -61,7 +62,8 @@ void bench(int depth) {
         nodes += searcher.nodes();
     }
     const std::chrono::duration<double> s = std::chrono::steady_clock::now() - start;
-    std::printf("%llu nodes %.0f nps\n", static_cast<unsigned long long>(nodes), double(nodes) / s.count());
+    std::printf("%llu nodes %.0f nps (%d threads)\n", static_cast<unsigned long long>(nodes),
+                double(nodes) / s.count(), threads);
 }
 
 class Session {
@@ -77,7 +79,7 @@ class Session {
         if (command == "uci") {
             send("id name Remora\nid author the draw-chess authors\n"
                  "option name Hash type spin default 16 min 1 max 4096\n"
-                 "option name Threads type spin default 1 min 1 max 1\n"
+                 "option name Threads type spin default 1 min 1 max 16\n"
                  "option name MultiPV type spin default 1 min 1 max 256\n"
                  "option name Clear Hash type button\nuciok");
         } else if (command == "isready") {
@@ -126,6 +128,7 @@ class Session {
             return send("info string invalid value for option " + name);
         }
         if (name == "hash") searcher_.set_hash(size_t(std::clamp(number, 1, 4096)));
+        else if (name == "threads") searcher_.set_threads(std::clamp(number, 1, 16));
         else if (name == "multipv") multipv_ = std::clamp(number, 1, 256);
     }
 
@@ -241,7 +244,9 @@ class Session {
 
 int main(int argc, char** argv) {
     if (argc > 1 && std::string(argv[1]) == "bench") {
-        bench(argc > 2 ? std::max(1, std::atoi(argv[2])) : 12);
+        const int depth = argc > 2 ? std::max(1, std::atoi(argv[2])) : 12;
+        const int threads = argc > 3 ? std::clamp(std::atoi(argv[3]), 1, 16) : 1;
+        bench(depth, threads);
         return 0;
     }
     Session session;

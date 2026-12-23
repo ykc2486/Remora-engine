@@ -127,6 +127,7 @@ class _Budget:
         nodes: int,
         multipv: int = 1,
         root_moves: Sequence[chess.Move] | None = None,
+        max_time_s: float | None = None,
     ) -> list[Line]:
         """Search within what is left; an empty list means the budget is gone."""
         nodes = max(1, int(nodes * self._scale))
@@ -135,6 +136,8 @@ class _Budget:
             nodes = min(nodes, self._max_nodes - self.spent)
         if self._deadline is not None:
             time_s = self._deadline - time.monotonic()
+        if max_time_s is not None:
+            time_s = max_time_s if time_s is None else min(time_s, max_time_s)
         if self._started and (
             nodes <= 0
             or (time_s is not None and time_s <= 0)
@@ -165,6 +168,7 @@ class DrawPolicy:
         board: chess.Board,
         *,
         movetime_ms: int = 0,
+        our_time_ms: int = 0,
         max_nodes: int = 0,
         stop_event: threading.Event | None = None,
     ) -> Decision:
@@ -190,16 +194,33 @@ class DrawPolicy:
         def decide(line: Line, stage: str) -> Decision:
             return Decision(line.move, line.cp, line.depth, budget.spent, stage)
 
-        found = budget.search(board, cfg.scan_nodes)
+        # In real clock games (our_time_ms > 0), keep calm scans fast (<= min(clock/60, 1.0s))
+        # while allowing worried/danger escalations to actually use the allocated movetime
+        # across Bullet, Blitz, and Rapid instead of stopping at a tiny fixed node count.
+        scan_cap_s: float | None = None
+        worried_nodes, worried_cap_s = cfg.worried_nodes, None
+        danger_nodes, danger_cap_s = cfg.danger_nodes, None
+        if our_time_ms > 0 and movetime_ms > 0:
+            scan_cap_s = max(0.05, min(our_time_ms / 60_000.0, 1.0))
+            worried_ms = min(int(movetime_ms * 0.45), 3_500)
+            danger_ms = min(movetime_ms, 8_000)
+            if worried_ms >= 200:
+                worried_cap_s = worried_ms / 1000.0
+                worried_nodes = max(cfg.worried_nodes, worried_ms * 6_000)
+            if danger_ms >= 300:
+                danger_cap_s = danger_ms / 1000.0
+                danger_nodes = max(cfg.danger_nodes, danger_ms * 8_000)
+
+        found = budget.search(board, cfg.scan_nodes, max_time_s=scan_cap_s)
         if not found:  # Cut off before finishing depth 1
             return Decision(legal[0], 0, 0, budget.spent, "no_time")
         best = found[0]
-        for threshold, nodes in (
-            (cfg.worried_cp, cfg.worried_nodes),
-            (cfg.danger_cp, cfg.danger_nodes),
+        for threshold, nodes, cap_s in (
+            (cfg.worried_cp, worried_nodes, worried_cap_s),
+            (cfg.danger_cp, danger_nodes, danger_cap_s),
         ):
             if best.cp < threshold:
-                best = (budget.search(board, nodes) or [best])[0]
+                best = (budget.search(board, nodes, max_time_s=cap_s) or [best])[0]
 
         if not cfg.strict_draw:
             return decide(best, "best")
@@ -226,10 +247,7 @@ class DrawPolicy:
         for candidate in safe[: cfg.max_verifications]:
             checked = budget.search(board, cfg.verify_nodes, root_moves=[candidate.move])
             if not checked:
-                # Out of budget. Survey scores are rough, so demand a real margin.
-                rough = [ln for ln in safe if ln.cp >= cfg.ahead_cp and ln.move not in refuted]
-                if rough:
-                    return rough[0]
+                # Out of budget: never trust an unverified shallow MultiPV score; fall back to best.
                 break
             if checked[0].cp >= cfg.floor_cp:
                 return checked[0]

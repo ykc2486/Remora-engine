@@ -35,6 +35,8 @@ class Searcher {
 
     explicit Searcher(size_t hash_mb = 16);
     void set_hash(size_t mb);
+    void set_threads(int threads);
+    int threads() const { return threads_; }
     void new_game();  // forget everything learned
 
     // `history` holds the keys of the positions before `root`, oldest first.
@@ -81,6 +83,8 @@ class Searcher {
     void enter(int ply, Move m);  // makes `m`, or a null move, giving frame(ply + 1)
     void leave() { evaluator_.pop(); }
     bool out_of_budget();
+    void flush_nodes();
+    std::vector<RootLine> search_single(const Limits& limits, const Callback& on_iteration, int thread_id);
     bool is_draw(int ply) const;
     bool can_repeat(int ply) const;
     int corrected(int ply, int eval) const;
@@ -92,7 +96,7 @@ class Searcher {
     const Frame& frame(int ply) const { return frames_[size_t(ply + PAST)]; }
 
     Evaluator evaluator_;
-    HashTable table_;
+    std::shared_ptr<HashTable> table_ = std::make_shared<HashTable>();
     std::unique_ptr<Histories> histories_ = std::make_unique<Histories>();
     std::vector<Frame> frames_ = std::vector<Frame>(PAST + MAX_PLY + 1);
     std::vector<Line> lines_ = std::vector<Line>(MAX_PLY + 1);  // best line from each ply
@@ -102,8 +106,13 @@ class Searcher {
     size_t game_length_ = 0;
     Limits limits_;
     std::atomic<bool> stop_{false};
+    std::atomic<bool>* shared_stop_ = nullptr;
+    std::atomic<uint64_t>* shared_nodes_ = nullptr;
+    int threads_ = 1;
+    std::vector<std::unique_ptr<Searcher>> helpers_;
     bool aborted_ = false;
     uint64_t nodes_ = 0;
+    uint64_t flushed_nodes_ = 0;
     int seldepth_ = 0;
     int null_move_ban_ = 0;  // no null moves before this ply, while verifying one
     std::chrono::steady_clock::time_point start_;

@@ -59,7 +59,9 @@ class ScriptedAnalyzer:
 def choose(scores: dict[str, int], board: chess.Board | None = None, **kw):
     """Run the policy on `board` and return (decision, analyzer)."""
     cfg = kw.pop("config", None)
-    limits = {k: kw.pop(k) for k in ("movetime_ms", "max_nodes", "stop_event") if k in kw}
+    limits = {
+        k: kw.pop(k) for k in ("movetime_ms", "our_time_ms", "max_nodes", "stop_event") if k in kw
+    }
     analyzer = ScriptedAnalyzer(scores, **kw)
     decision = DrawPolicy(analyzer, cfg).choose(board or chess.Board(), **limits)
     return decision, analyzer
@@ -153,14 +155,15 @@ class TestAhead:
 
     def test_out_of_budget_never_settles_for_a_refuted_move(self) -> None:
         # 125k nodes pay for the scan, the survey and one verification, which refutes Nf3.
+        # With no budget left to verify d4, fall back to focused `best` (e4), never unverified rough.
         scores = {"e2e4": 400, "d2d4": 120, "g1f3": 110}
         decision, _ = choose(scores, focused={"g1f3": -300}, max_nodes=125_000)
-        assert decision.move.uci() == "d2d4"
+        assert decision.move.uci() == "e2e4"
 
-    def test_out_of_budget_settles_for_an_unverified_line_with_a_margin(self) -> None:
+    def test_out_of_budget_falls_back_to_best_instead_of_unverified_survey(self) -> None:
         # 100k nodes pay for the scan and the survey but not for any verification.
         decision, _ = choose({"e2e4": 400, "d2d4": 120, "g1f3": 30}, max_nodes=100_000)
-        assert decision.move.uci() == "d2d4"
+        assert decision.move.uci() == "e2e4"
 
     def test_strict_draw_off_plays_to_win(self) -> None:
         decision, _ = choose(
@@ -205,6 +208,12 @@ class TestBudgets:
         decision, analyzer = choose({"e2e4": -150}, stop_event=stop)
         assert decision.move.uci() == "e2e4"
         assert len(analyzer.budgets) == 1
+
+    def test_clock_scales_danger_budget_above_fixed_nodes_but_keeps_calm_fast(self) -> None:
+        _, calm = choose({"e2e4": 10}, our_time_ms=300_000, movetime_ms=5_000)
+        _, danger = choose({"e2e4": -150}, our_time_ms=300_000, movetime_ms=5_000)
+        assert calm.budgets == [PolicyConfig().scan_nodes]
+        assert danger.budgets[-1] > PolicyConfig().danger_nodes
 
 
 class TestWithRealEngine:

@@ -61,8 +61,11 @@ def backend(request: pytest.FixtureRequest) -> str:
 
 @pytest.fixture
 def chosen(session: Session, backend: str) -> Session:
-    """A session on each backend in turn."""
-    session.send(f"setoption name Backend value {backend}")
+    """A session on each backend in turn (with OwnBook off so search tests actually search)."""
+    session.send(
+        f"setoption name Backend value {backend}",
+        "setoption name OwnBook value false",
+    )
     return session
 
 
@@ -76,7 +79,7 @@ def test_advertises_remora_as_the_default_backend(session: Session) -> None:
     assert session.lines("option name Backend") == [
         "option name Backend type combo default remora var remora var stockfish"
     ]
-    for name in ("NodeScale", "RemoraPath", "StockfishPath"):
+    for name in ("NodeScale", "RemoraPath", "StockfishPath", "Threads", "Hash", "OwnBook", "BookPath"):
         assert session.lines(f"option name {name} ")
 
 
@@ -112,10 +115,30 @@ def test_default_backend_never_looks_for_stockfish(
         raise AssertionError("searched for Stockfish")
 
     monkeypatch.setattr("draw_chess.analyzer.find_stockfish_binary", forbidden)
-    session.send("isready", "position startpos", "go movetime 500")
+    session.send("setoption name OwnBook value false", "isready", "position startpos", "go movetime 500")
     session.finish()
     assert session.lines("info depth")
     assert session.uci._analyzer.kind.name == "Remora"
+
+
+def test_own_book_plays_curated_draw_move_without_starting_engine(session: Session) -> None:
+    session.send("position startpos", "go wtime 60000 btime 60000")
+    session.finish()
+    assert session.uci._analyzer is None
+    assert any("string book" in ln for ln in session.lines("info depth 0"))
+    (best,) = session.lines("bestmove")
+    assert chess.Move.from_uci(best.split()[1]) in chess.Board().legal_moves
+
+
+def test_threads_and_hash_options_configure_analyzer(session: Session, remora_binary: Path) -> None:
+    session.send(
+        "setoption name Threads value 2",
+        "setoption name Hash value 32",
+        "isready",
+    )
+    assert session.uci._analyzer is not None
+    assert session.uci._analyzer.threads == 2
+    assert session.uci._analyzer.hash_mb == 32
 
 
 def test_remora_path_option_selects_the_binary(
@@ -215,7 +238,9 @@ class TestSearch:
         )
         try:
             proc.stdin.write(
-                f"setoption name Backend value {backend}\nisready\nposition startpos\ngo movetime 500\n"
+                f"setoption name Backend value {backend}\n"
+                "setoption name OwnBook value false\n"
+                "isready\nposition startpos\ngo movetime 500\n"
             )
             proc.stdin.flush()
             while not proc.stdout.readline().startswith("bestmove"):
@@ -266,7 +291,7 @@ class TestEngineCrash:
     def test_a_broken_engine_is_loud_even_without_isready(self) -> None:
         done = subprocess.run(
             [sys.executable, "-m", "draw_chess.uci"],
-            input="setoption name RemoraPath value /bin/true\nposition startpos\ngo movetime 500\n",
+            input="setoption name OwnBook value false\nsetoption name RemoraPath value /bin/true\nposition startpos\ngo movetime 500\n",
             cwd=PROJECT_ROOT,
             capture_output=True,
             text=True,
@@ -291,6 +316,7 @@ class TestEngineCrash:
         try:
             proc.stdin.write(
                 f"setoption name Backend value {backend}\n"
+                "setoption name OwnBook value false\n"
                 f"setoption name {backend}Path value {binary}\nisready\n"
             )
             proc.stdin.flush()
