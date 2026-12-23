@@ -307,24 +307,6 @@ void test_lines_are_sound() {
     }
 }
 
-// With it on, an even trade counts as a gain for the side to move at the root, and only for that side.
-void test_simplify() {
-    const auto trade_score = [](int simplify) {
-        Searcher searcher(1);
-        searcher.set_simplify(simplify);
-        searcher.set_position(*Position::from_fen("3rk3/5ppp/8/8/8/8/5PPP/3RK3 w - - 0 1"));
-        Limits limits = nodes(20000);
-        limits.root_moves = {Move(3, 59)};
-        return searcher.search(limits)[0].score;
-    };
-    const int gain = trade_score(124) - trade_score(0);  // two rooks are 10 of 62 points of material: 20
-    CHECK(gain >= 10 && gain <= 30);
-
-    Searcher plain(1), simplifying(1);
-    simplifying.set_simplify(200);
-    CHECK(plain.search(nodes(1))[0].score == simplifying.search(nodes(1))[0].score);  // nothing traded yet
-}
-
 void test_no_allocation_per_node() {
     Searcher searcher(1);
     const auto cost = [&](uint64_t budget) {
@@ -403,7 +385,6 @@ int main() {
     test_limits();
     test_interrupted_iterations();
     test_lines_are_sound();
-    test_simplify();
     test_no_allocation_per_node();
     test_multipv_and_root_moves();
     test_survey_sees_mates();

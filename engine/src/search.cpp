@@ -16,13 +16,6 @@ int to_table(int score, int ply) {
     return score >= MATE_IN_MAX ? score + ply : score <= -MATE_IN_MAX ? score - ply : score;
 }
 
-// Of both sides, without pawns.
-constexpr int FULL_MATERIAL = 62;
-int material(const Position& pos) {
-    return 3 * popcount(pos.pieces(KNIGHT, BISHOP)) + 5 * popcount(pos.pieces(ROOK)) +
-           9 * popcount(pos.pieces(QUEEN));
-}
-
 // The stored score as seen from `ply`, or NO_SCORE if there is none to rely on.
 int from_table(const HashEntry& entry, int ply, int rule50) {
     if (entry.bound() == NO_BOUND) return NO_SCORE;
@@ -162,10 +155,6 @@ int Searcher::corrected(int ply, int eval) const {
     // Fade towards a draw as the fifty-move rule approaches.
     eval = eval * (200 - std::min(here.pos.rule50(), 100)) / 200;
     eval += histories_->correction(here.pos, here.line_correction);
-    if (simplify_) {
-        const int gain = simplify_ * (material(root_) - material(here.pos)) / FULL_MATERIAL;
-        eval += here.pos.side_to_move() == root_.side_to_move() ? gain : -gain;
-    }
     return std::clamp(eval, -MAX_EVAL, MAX_EVAL);
 }
 

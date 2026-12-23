@@ -78,7 +78,6 @@ class Session {
                  "option name Hash type spin default 16 min 1 max 4096\n"
                  "option name Threads type spin default 1 min 1 max 1\n"
                  "option name MultiPV type spin default 1 min 1 max 256\n"
-                 "option name Simplify type spin default 0 min 0 max 200\n"
                  "option name Clear Hash type button\nuciok");
         } else if (command == "isready") {
             send("readyok");
@@ -127,7 +126,6 @@ class Session {
         }
         if (name == "hash") searcher_.set_hash(size_t(std::clamp(number, 1, 4096)));
         else if (name == "multipv") multipv_ = std::clamp(number, 1, 256);
-        else if (name == "simplify") searcher_.set_simplify(std::clamp(number, 0, 200));
     }
 
     void set_position(std::istringstream& in) {

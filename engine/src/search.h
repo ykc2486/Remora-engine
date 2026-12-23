@@ -36,9 +36,6 @@ class Searcher {
     explicit Searcher(size_t hash_mb = 16);
     void set_hash(size_t mb);
     void new_game();  // forget everything learned
-    // Centipawns the side to move at the root pays for a full set of pieces staying on the board. A
-    // player who only wants to hold a stronger opponent is better off with fewer of them.
-    void set_simplify(int centipawns) { simplify_ = centipawns; }
 
     // `history` holds the keys of the positions before `root`, oldest first.
     void set_position(const Position& root, std::vector<Key> history = {});
@@ -103,7 +100,6 @@ class Searcher {
     Position root_;
     std::vector<Key> keys_;  // game history, then the current search path
     size_t game_length_ = 0;
-    int simplify_ = 0;
     Limits limits_;
     std::atomic<bool> stop_{false};
     bool aborted_ = false;
