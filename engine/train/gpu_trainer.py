@@ -240,7 +240,9 @@ def main() -> None:
     for epoch in range(first, args.epochs):
         start, total = time.monotonic(), torch.zeros((), dtype=torch.double, device=args.device)
         torch.manual_seed(epoch)
-        order = torch.randperm(len(training), device=args.device)[: batches * args.batch]
+        # Shuffled in main memory, because doing it on the GPU takes several times the room of the result.
+        order = torch.randperm(len(training), dtype=torch.int32)[: batches * args.batch]
+        order = order.to(args.device)
         for i in range(batches):
             j = i % together
             if j == 0:
