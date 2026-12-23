@@ -1,6 +1,6 @@
 # Remora-engine
 
-A **draw-seeking** (`鐵血逼和＋嚴格求和`) chess engine built on **Remora** — our own single-threaded C++20 chess engine (`engine/`) with an embedded 1.2 MB SCReLU NNUE network — paired with a lightweight draw-steering policy layer (`src/draw_chess/`).
+A **draw-seeking** chess engine built on **Remora** — our own single-threaded C++20 chess engine (`engine/`) with an embedded 1.2 MB SCReLU NNUE network — paired with a lightweight draw-steering policy layer (`src/draw_chess/`).
 
 No Stockfish required, no GPU/NPU required, no external model downloads.
 
