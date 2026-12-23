@@ -15,7 +15,7 @@ uv run python scripts/build_engine.py
 ```
 3. 最後一行會印出 `remora.exe` 路徑（位於 `engine\build\Release\`），機器人會自己找到，不必設定。
 
-**從 Stockfish 版升級**：`git pull` 後執行第 2 步，把 `config.yml` 的 `Backend` 改成 `remora`（或刪掉該行）、刪掉 `StockfishPath`，再重啟機器人。之後凡是 `engine/` 有更新都要重新建置。
+**從 Stockfish 版升級**：先停掉機器人，`git pull` 後執行第 2 步，把 `config.yml` 的 `Backend` 改成 `remora`（或刪掉該行）、刪掉 `StockfishPath`，再啟動機器人。之後凡是 `engine/` 有更新，都要先停掉機器人再重新建置（執行中的 `remora.exe` 會被 Windows 鎖住）。
 想對照舊版可設 `Backend: "stockfish"`，只有這時才需要 Stockfish（`uv run python scripts/benchmark.py --fetch-only`）。
 
 ## 1. 專案概要

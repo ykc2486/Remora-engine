@@ -74,13 +74,13 @@ Needs CMake and a C++20 compiler: GCC or Clang on Linux (`sudo apt install build
 uv run python scripts/build_engine.py
 ```
 
-It prints the binary's path (under `engine/build/`), where the bot finds it by itself; `RemoraPath` points elsewhere. The GCC/Clang build is tuned to the machine that builds it, and the MSVC build needs a CPU with AVX2. Run the command again after every update that touches `engine/`.
+It prints the binary's path (under `engine/build/`), where the bot finds it by itself; `RemoraPath` points elsewhere. The GCC/Clang build is tuned to the machine that builds it, and the MSVC build needs a CPU with AVX2. After every update that touches `engine/`, stop the bot (Windows locks a running engine's file) and run the command again.
 
 ### Upgrading from the Stockfish backend
-1. `git pull`, then `uv sync` (add `--extra nn` if you also use the Lc0 backends).
+1. Stop the bot. `git pull`, then `uv sync` (add `--extra nn` if you also use the Lc0 backends).
 2. `uv run python scripts/build_engine.py`
 3. In `config.yml` or your GUI, set `Backend` to `remora` (or delete the line) and delete `StockfishPath`.
-4. Restart the bot.
+4. Start the bot.
 
 To compare the two, set `Backend=stockfish`. That backend alone needs Stockfish: `uv run python scripts/benchmark.py --fetch-only`, or `stockfish` on `PATH`, or the `StockfishPath` option.
 
@@ -215,7 +215,7 @@ Plays games in parallel from 48 balanced openings, lets opponents resign when ho
 uv run python scripts/draw_arena.py --opponents 1350,2000,2800,full:200000 --games 12
 ```
 
-`full:200000` is Stockfish at full strength with 200k nodes per move. Both sides search a fixed number of nodes, so a game with the same opening and colours comes out the same: `--games` stops at 96, the number of different games. `--option NAME=VALUE` sets any UCI option of ours.
+`full:200000` is Stockfish at full strength with 200k nodes per move. Against it, both sides search a fixed number of nodes, so a game with the same opening and colours comes out the same: `--games` stops at 96, the number of different games. `--option NAME=VALUE` sets any UCI option of ours.
 
 ### `scripts/benchmark.py`
 
