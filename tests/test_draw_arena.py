@@ -43,6 +43,15 @@ def test_openings_are_legal_and_different() -> None:
     assert len(positions) == len(OPENINGS) >= 48
 
 
+def test_refuses_to_count_repeated_games() -> None:
+    done = subprocess.run(
+        [sys.executable, "scripts/draw_arena.py", "--opponents", "1350,full:2000", "--games", "97"],
+        cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=30,
+    )
+    assert done.returncode == 2
+    assert "only 96 different games" in done.stderr
+
+
 @pytest.mark.skipif(find_stockfish_binary() is None, reason="Stockfish binary not installed")
 @pytest.mark.usefixtures("remora_binary")
 def test_plays_games_and_prints_a_row_per_opponent(tmp_path: Path) -> None:

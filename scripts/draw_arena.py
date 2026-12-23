@@ -25,8 +25,9 @@ import chess.pgn
 
 from benchmark import _adjudicate_terminal, resolve_draw_chess_cmd, resolve_stockfish
 
-# Short, balanced lines. Two consecutive games share one, with colours swapped. Both sides search a fixed
-# number of nodes, so once the lines run out the same games come again: more games prove nothing.
+# Short, balanced lines. Two consecutive games share one, with colours swapped. At full strength both sides
+# search a fixed number of nodes, so once the lines run out the same games come again and prove nothing.
+# Limited by UCI_Elo, Stockfish picks its weaker moves at random.
 OPENINGS = [
     "e4 e5 Nf3 Nc6 Bb5 a6",
     "e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6",
@@ -239,8 +240,8 @@ def main() -> int:
     )
     parser.add_argument("--pgn", type=Path, default=None)
     args = parser.parse_args()
-    if args.games > 2 * len(OPENINGS):
-        parser.error(f"--games: only {2 * len(OPENINGS)} different games per opponent")
+    if args.games > 2 * len(OPENINGS) and "full:" in args.opponents:
+        parser.error(f"--games: only {2 * len(OPENINGS)} different games against a full: opponent")
 
     stockfish = resolve_stockfish(args.stockfish, Path(".cache/tools/stockfish"), True).resolve()
     options = dict(item.split("=", 1) for item in args.option)
