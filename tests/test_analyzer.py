@@ -79,6 +79,12 @@ def test_remora_is_told_to_welcome_trades(remora_binary: Path) -> None:
     assert scores[0] > scores[1]
 
 
+def test_an_outdated_binary_still_plays(remora_binary: Path) -> None:
+    analyzer = EngineAnalyzer(replace(REMORA, options={"AddedLater": 1}))
+    assert analyzer.analyse(chess.Board(), 1_000)
+    analyzer.close()
+
+
 def test_new_game_forgets_the_hash_table(analyzer: EngineAnalyzer) -> None:
     board = chess.Board()
     first = analyzer.analyse(board, 20_000)

@@ -104,7 +104,13 @@ class EngineAnalyzer:
             )
         engine = chess.engine.SimpleEngine.popen_uci(str(binary))
         # One thread is the most strength per joule; 16 MB is ample at these node budgets.
-        engine.configure({"Threads": 1, "Hash": 16, **self.kind.options})
+        options = {"Threads": 1, "Hash": 16, **self.kind.options}
+        if missing := [name for name in options if name not in engine.options]:
+            logger.warning(
+                "%s has no option %s; update it with `%s`",
+                binary, ", ".join(missing), self.kind.setup_command,
+            )
+        engine.configure({name: options[name] for name in options if name not in missing})
         self._engine = engine
         logger.info("Started %s core: %s", self.kind.name, binary)
 
