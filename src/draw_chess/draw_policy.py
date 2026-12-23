@@ -194,14 +194,18 @@ class DrawPolicy:
         def decide(line: Line, stage: str) -> Decision:
             return Decision(line.move, line.cp, line.depth, budget.spent, stage)
 
-        # In real clock games (our_time_ms > 0), keep calm scans fast (<= min(clock/60, 1.0s))
-        # while allowing worried/danger escalations to actually use the allocated movetime
-        # across Bullet, Blitz, and Rapid instead of stopping at a tiny fixed node count.
+        # In real clock games (our_time_ms > 0), scale calm scans with remaining clock so we
+        # don't play 14-ply blinders into strong tactics, escalate deeply only in recoverable
+        # trouble (-600cp..threshold), and stop burning clock in already-hopeless (< -600cp) lines.
+        scan_nodes = cfg.scan_nodes
         scan_cap_s: float | None = None
         worried_nodes, worried_cap_s = cfg.worried_nodes, None
         danger_nodes, danger_cap_s = cfg.danger_nodes, None
+        hopeless_cp = -600
         if our_time_ms > 0 and movetime_ms > 0:
-            scan_cap_s = max(0.05, min(our_time_ms / 60_000.0, 1.0))
+            scan_ms = max(50, min(our_time_ms // 120, int(movetime_ms * 0.35), 800))
+            scan_cap_s = scan_ms / 1000.0
+            scan_nodes = max(cfg.scan_nodes, scan_ms * 4_000)
             worried_ms = min(int(movetime_ms * 0.45), 3_500)
             danger_ms = min(movetime_ms, 8_000)
             if worried_ms >= 200:
@@ -211,16 +215,17 @@ class DrawPolicy:
                 danger_cap_s = danger_ms / 1000.0
                 danger_nodes = max(cfg.danger_nodes, danger_ms * 8_000)
 
-        found = budget.search(board, cfg.scan_nodes, max_time_s=scan_cap_s)
+        found = budget.search(board, scan_nodes, max_time_s=scan_cap_s)
         if not found:  # Cut off before finishing depth 1
             return Decision(legal[0], 0, 0, budget.spent, "no_time")
         best = found[0]
-        for threshold, nodes, cap_s in (
-            (cfg.worried_cp, worried_nodes, worried_cap_s),
-            (cfg.danger_cp, danger_nodes, danger_cap_s),
-        ):
-            if best.cp < threshold:
-                best = (budget.search(board, nodes, max_time_s=cap_s) or [best])[0]
+        if not (our_time_ms > 0 and best.cp < hopeless_cp):
+            for threshold, nodes, cap_s in (
+                (cfg.worried_cp, worried_nodes, worried_cap_s),
+                (cfg.danger_cp, danger_nodes, danger_cap_s),
+            ):
+                if best.cp < threshold:
+                    best = (budget.search(board, nodes, max_time_s=cap_s) or [best])[0]
 
         if not cfg.strict_draw:
             return decide(best, "best")

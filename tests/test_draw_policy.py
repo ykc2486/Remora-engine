@@ -209,11 +209,16 @@ class TestBudgets:
         assert decision.move.uci() == "e2e4"
         assert len(analyzer.budgets) == 1
 
-    def test_clock_scales_danger_budget_above_fixed_nodes_but_keeps_calm_fast(self) -> None:
+    def test_clock_scales_scan_and_danger_but_skips_hopeless_escalation(self) -> None:
         _, calm = choose({"e2e4": 10}, our_time_ms=300_000, movetime_ms=5_000)
         _, danger = choose({"e2e4": -150}, our_time_ms=300_000, movetime_ms=5_000)
-        assert calm.budgets == [PolicyConfig().scan_nodes]
+        _, hopeless = choose({"e2e4": -900}, default=-900, our_time_ms=300_000, movetime_ms=5_000)
+        assert len(calm.budgets) == 1
+        assert calm.budgets[0] > PolicyConfig().scan_nodes
+        assert danger.budgets[-1] > calm.budgets[0]
         assert danger.budgets[-1] > PolicyConfig().danger_nodes
+        assert len(hopeless.budgets) == 1
+        assert hopeless.budgets[0] == calm.budgets[0]
 
 
 class TestWithRealEngine:
