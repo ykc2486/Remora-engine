@@ -179,10 +179,11 @@ def decode(records: torch.Tensor, outputs: int, result_weight: float) -> Batch:
 
 def load_data(paths: list[str], device: str) -> tuple[torch.Tensor, torch.Tensor]:
     """Training and validation records (one game in 64) on the GPU, without the damaged ones."""
-    training, validation = [], []
-    for path in paths:
-        records = np.memmap(path, np.uint8, "r")
-        records = records[: len(records) // 32 * 32].reshape(-1, 32)
+    files = [np.memmap(path, np.uint8, "r") for path in paths]
+    files = [data[: len(data) // 32 * 32].reshape(-1, 32) for data in files]
+    training = torch.empty(sum(map(len, files)), 32, dtype=torch.uint8, device=device)
+    size, validation = 0, []
+    for records in files:
         for at in range(0, len(records), 1 << 20):
             part = torch.from_numpy(np.array(records[at : at + (1 << 20)])).to(device)
             occupied, piece = pieces_of(part)
@@ -190,9 +191,11 @@ def load_data(paths: list[str], device: str) -> tuple[torch.Tensor, torch.Tensor
             sound = kings[0] & kings[1] & (occupied.sum(1) <= 32) & (part[:, 26] <= 5)
             part = part[sound & ((piece < 14) | (occupied == 0)).all(1)]
             held_out = part[:, 28] % 64 == 0  # the lowest byte of the game number decides
-            training.append(part[~held_out])
+            chosen = part[~held_out]
+            training[size : size + len(chosen)] = chosen
+            size += len(chosen)
             validation.append(part[held_out])
-    return torch.cat(training), torch.cat(validation)
+    return training[:size], torch.cat(validation)
 
 
 def validation_loss(model: Model, records: torch.Tensor, result_weight: float) -> float:
