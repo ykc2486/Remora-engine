@@ -209,7 +209,9 @@ class TestWithRealEngine:
     ) -> None:
         if policy.analyzer.kind is REMORA:
             request.applymarker(
-                pytest.mark.xfail(reason="Remora scores the level rook moves below floor_cp")
+                pytest.mark.xfail(
+                    strict=True, reason="Remora scores the level rook moves below floor_cp"
+                )
             )
         # Rxa2 wins a rook; other rook moves keep the game level.
         board = chess.Board("8/5pk1/R5p1/7p/7P/6P1/r4PK1/8 w - - 0 40")
