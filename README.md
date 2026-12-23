@@ -8,12 +8,12 @@ Draws / games against Stockfish 19 (`scripts/draw_arena.py`, all games different
 
 | Opponent | Remora (default) | CPU per move | `Backend=stockfish` | CPU per move |
 | --- | ---: | ---: | ---: | ---: |
-| Elo 1350 | 80 / 96 (16 wins) | 157 ms | 93 / 96 (3 wins) | 100 ms |
-| Elo 2800 | 92 / 96 | 159 ms | 96 / 96 | 90 ms |
-| Full strength, 200k nodes/move | 37 / 96 | 403 ms | 95 / 96 | 157 ms |
-| Full strength, 2M nodes/move | 4 / 48 | 497 ms | 44 / 48 | 251 ms |
+| Elo 1350 | 81 / 96 (14 wins) | 159 ms | 93 / 96 (3 wins) | 100 ms |
+| Elo 2800 | 92 / 96 | 138 ms | 96 / 96 | 90 ms |
+| Full strength, 200k nodes/move | 35 / 96 | 367 ms | 95 / 96 | 157 ms |
+| Full strength, 2M nodes/move | 3 / 48 | 451 ms | 44 / 48 | 251 ms |
 
-Remora holds limited-strength opponents but loses most games to full-strength Stockfish, and it needs more CPU time than Stockfish does.
+Remora holds limited-strength opponents but loses most games to full-strength Stockfish, and it needs more CPU time than Stockfish does. The Stockfish columns were measured shortly before the last fix to the policy (`4f1dfc9`).
 
 ---
 
