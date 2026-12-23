@@ -73,7 +73,7 @@ class Line:
 class EngineAnalyzer:
     """Lazily started engine process that survives a crash by restarting once per call."""
 
-    def __init__(self, kind: EngineKind = REMORA, path: str | Path | None = None) -> None:
+    def __init__(self, kind: EngineKind, path: str | Path | None = None) -> None:
         self.kind = kind
         self.path = path
         self.nodes_searched = 0

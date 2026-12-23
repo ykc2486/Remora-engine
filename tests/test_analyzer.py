@@ -1,4 +1,4 @@
-"""Tests for the node-budgeted engine analyzer, on Remora and on the Stockfish option."""
+"""Tests for the node-budgeted engine analyzer, on Remora and on Stockfish."""
 
 from __future__ import annotations
 
@@ -110,7 +110,7 @@ def test_missing_remora_names_the_build_command(
 ) -> None:
     monkeypatch.setattr("draw_chess.analyzer.REMORA_BUILD_DIR", tmp_path)
     with pytest.raises(FileNotFoundError, match="scripts/build_engine.py"):
-        EngineAnalyzer().analyse(chess.Board(), 1_000)
+        EngineAnalyzer(REMORA).analyse(chess.Board(), 1_000)
 
 
 def test_missing_stockfish_names_the_fetch_command(monkeypatch: pytest.MonkeyPatch) -> None:

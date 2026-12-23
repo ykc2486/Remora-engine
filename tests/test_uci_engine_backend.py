@@ -20,9 +20,7 @@ from draw_chess.uci import UCISession
 from draw_chess.veto import find_stockfish_binary
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-needs_stockfish = pytest.mark.skipif(
-    find_stockfish_binary() is None, reason="Stockfish binary not installed"
-)
+FIND_BINARY = {"stockfish": find_stockfish_binary, "remora": find_remora_binary}
 
 
 class Session:
@@ -51,6 +49,22 @@ def session():
     s = Session()
     yield s
     s.send("quit")
+
+
+@pytest.fixture(params=list(FIND_BINARY))
+def backend(request: pytest.FixtureRequest) -> str:
+    if request.param == "remora":
+        request.getfixturevalue("remora_binary")
+    elif find_stockfish_binary() is None:
+        pytest.skip("Stockfish binary not installed")
+    return request.param
+
+
+@pytest.fixture
+def chosen(session: Session, backend: str) -> Session:
+    """A session on each backend in turn."""
+    session.send(f"setoption name Backend value {backend}")
+    return session
 
 
 def test_default_path_never_loads_a_neural_runtime() -> None:
@@ -86,6 +100,13 @@ def test_missing_remora_is_loud(
     assert session.lines("readyok") == []
 
 
+def test_missing_stockfish_is_loud(session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("draw_chess.analyzer.find_stockfish_binary", lambda *_args: None)
+    with pytest.raises(FileNotFoundError, match="Stockfish"):
+        session.send("setoption name Backend value stockfish", "isready")
+    assert session.lines("readyok") == []
+
+
 def test_default_backend_never_looks_for_stockfish(
     session: Session, monkeypatch: pytest.MonkeyPatch, remora_binary: Path
 ) -> None:
@@ -108,79 +129,75 @@ def test_remora_path_option_selects_the_binary(
     assert session.lines("readyok")
 
 
-@needs_stockfish
-def test_stockfish_backend_is_still_selectable(session: Session) -> None:
-    session.send("setoption name Backend value stockfish", "isready", "position startpos", "go movetime 500")
-    session.finish()
-    assert session.uci._analyzer.kind.name == "Stockfish"
-    assert len(session.lines("bestmove")) == 1
+def test_backend_option_selects_the_engine(chosen: Session, backend: str) -> None:
+    chosen.send("isready")
+    assert chosen.uci._analyzer.kind.name.lower() == backend
 
 
-@pytest.mark.usefixtures("remora_binary")
 class TestSearch:
-    def test_go_reports_a_score_and_one_legal_bestmove(self, session: Session) -> None:
-        session.send("isready", "position startpos moves e2e4", "go wtime 60000 btime 60000")
-        session.finish()
-        assert "score cp" in session.lines("info depth")[0]
-        (best,) = session.lines("bestmove")
+    def test_go_reports_a_score_and_one_legal_bestmove(self, chosen: Session) -> None:
+        chosen.send("isready", "position startpos moves e2e4", "go wtime 60000 btime 60000")
+        chosen.finish()
+        assert "score cp" in chosen.lines("info depth")[0]
+        (best,) = chosen.lines("bestmove")
         board = chess.Board()
         board.push_uci("e2e4")
         assert chess.Move.from_uci(best.split()[1]) in board.legal_moves
 
-    def test_never_asks_to_ponder(self, session: Session) -> None:
-        session.send("position startpos", "go movetime 500")
-        session.finish()
-        assert "ponder" not in session.lines("bestmove")[0]
+    def test_never_asks_to_ponder(self, chosen: Session) -> None:
+        chosen.send("position startpos", "go movetime 500")
+        chosen.finish()
+        assert "ponder" not in chosen.lines("bestmove")[0]
 
-    def test_ponder_costs_nothing_until_the_hit(self, session: Session) -> None:
-        session.send("isready", "position startpos", "go ponder wtime 60000 btime 60000")
+    def test_ponder_costs_nothing_until_the_hit(self, chosen: Session) -> None:
+        chosen.send("isready", "position startpos", "go ponder wtime 60000 btime 60000")
         time.sleep(0.3)
-        assert session.uci._analyzer.nodes_searched == 0
-        assert session.lines("bestmove") == []
-        session.send("ponderhit")
-        session.finish()
-        assert session.uci._analyzer.nodes_searched > 0
-        assert len(session.lines("bestmove")) == 1
+        assert chosen.uci._analyzer.nodes_searched == 0
+        assert chosen.lines("bestmove") == []
+        chosen.send("ponderhit")
+        chosen.finish()
+        assert chosen.uci._analyzer.nodes_searched > 0
+        assert len(chosen.lines("bestmove")) == 1
 
-    def test_ponder_miss_answers_stop_once_without_searching(self, session: Session) -> None:
-        session.send("isready", "position startpos", "go ponder", "stop")
-        assert len(session.lines("bestmove")) == 1
-        assert session.uci._analyzer.nodes_searched == 0
+    def test_ponder_miss_answers_stop_once_without_searching(self, chosen: Session) -> None:
+        chosen.send("isready", "position startpos", "go ponder", "stop")
+        assert len(chosen.lines("bestmove")) == 1
+        assert chosen.uci._analyzer.nodes_searched == 0
 
-    def test_infinite_holds_bestmove_until_stop(self, session: Session) -> None:
-        session.send("isready", "position startpos", "go infinite")
+    def test_infinite_holds_bestmove_until_stop(self, chosen: Session) -> None:
+        chosen.send("isready", "position startpos", "go infinite")
         time.sleep(0.5)
-        assert session.lines("bestmove") == []
-        session.send("stop")
-        assert len(session.lines("bestmove")) == 1
+        assert chosen.lines("bestmove") == []
+        chosen.send("stop")
+        assert len(chosen.lines("bestmove")) == 1
 
-    def test_one_millisecond_still_moves(self, session: Session) -> None:
-        session.send("isready", "position startpos", "go movetime 1")
+    def test_one_millisecond_still_moves(self, chosen: Session) -> None:
+        chosen.send("isready", "position startpos", "go movetime 1")
         started = time.monotonic()
-        session.finish()
+        chosen.finish()
         assert time.monotonic() - started < 0.5
-        assert len(session.lines("bestmove")) == 1
+        assert len(chosen.lines("bestmove")) == 1
 
-    def test_node_scale_lowers_the_cost(self, session: Session) -> None:
-        session.send("setoption name NodeScale value 10", "position startpos", "go")
-        session.finish()
-        assert 0 < session.uci._analyzer.nodes_searched < 15_000
+    def test_node_scale_lowers_the_cost(self, chosen: Session) -> None:
+        chosen.send("setoption name NodeScale value 10", "position startpos", "go")
+        chosen.finish()
+        assert 0 < chosen.uci._analyzer.nodes_searched < 15_000
 
-    def test_telemetry_records_the_decision(self, session: Session, tmp_path: Path) -> None:
+    def test_telemetry_records_the_decision(self, chosen: Session, backend: str, tmp_path: Path) -> None:
         log = tmp_path / "games.jsonl"
-        session.send(
+        chosen.send(
             f"setoption name TelemetryLogPath value {log}", "position startpos", "go movetime 500"
         )
-        session.finish()
+        chosen.finish()
         row = json.loads(log.read_text(encoding="utf-8"))
-        assert row["backend"] == "remora"
+        assert row["backend"] == backend
         assert row["stage"] == "balanced"
         assert row["nodes"] > 0
 
-    def test_process_exits_when_stdin_closes(self) -> None:
+    def test_process_exits_when_stdin_closes(self, backend: str) -> None:
         done = subprocess.run(
             [sys.executable, "-m", "draw_chess.uci"],
-            input="isready\n",
+            input=f"setoption name Backend value {backend}\nisready\n",
             cwd=PROJECT_ROOT,
             capture_output=True,
             text=True,
@@ -190,7 +207,7 @@ class TestSearch:
         assert "readyok" in done.stdout
 
     @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs pgrep and /proc")
-    def test_default_process_tree_is_remora_only(self) -> None:
+    def test_runs_no_engine_but_the_chosen_one(self, backend: str) -> None:
         proc = subprocess.Popen(
             [sys.executable, "-m", "draw_chess.uci"],
             cwd=PROJECT_ROOT,
@@ -200,12 +217,15 @@ class TestSearch:
             text=True,
         )
         try:
-            proc.stdin.write("isready\nposition startpos\ngo movetime 500\n")
+            proc.stdin.write(
+                f"setoption name Backend value {backend}\nisready\nposition startpos\ngo movetime 500\n"
+            )
             proc.stdin.flush()
             while not proc.stdout.readline().startswith("bestmove"):
                 assert proc.poll() is None
             children = subprocess.check_output(["pgrep", "-P", str(proc.pid)], text=True).split()
-            assert [Path(f"/proc/{c}/exe").resolve().name for c in children] == ["remora"]
+            (child,) = [Path(f"/proc/{c}/exe").resolve() for c in children]
+            assert child == FIND_BINARY[backend]().resolve()
         finally:
             proc.kill()
             proc.wait()
@@ -222,9 +242,9 @@ class TestSearch:
         )
         assert done.returncode != 0
 
-    def test_stop_is_prompt_even_at_the_largest_budget(self, session: Session) -> None:
+    def test_stop_is_prompt_even_at_the_largest_budget(self, chosen: Session) -> None:
         # A rook down: the danger budget at NodeScale 1000 takes several seconds.
-        session.send(
+        chosen.send(
             "setoption name NodeScale value 1000",
             "isready",
             "position fen r1bqkbnr/pppppppp/2n5/8/8/2N5/PPPPPPPP/2BQKBNR w Kkq - 0 1",
@@ -232,24 +252,23 @@ class TestSearch:
         )
         time.sleep(2.5)  # Past the scan and worried searches, inside the 8M-node one
         started = time.monotonic()
-        session.send("stop")
+        chosen.send("stop")
         assert time.monotonic() - started < 1.0
-        assert len(session.lines("bestmove")) == 1
+        assert len(chosen.lines("bestmove")) == 1
 
 
-@pytest.mark.usefixtures("remora_binary")
 class TestEngineCrash:
-    def test_a_crash_right_before_go_is_survived(self, session: Session) -> None:
-        session.send("isready", "position startpos")
-        os.kill(session.uci._analyzer.pid, signal.SIGTERM)
-        session.send("go movetime 500")
-        session.finish()
-        assert session.lines("info depth"), "played a fallback move without searching"
+    def test_a_crash_right_before_go_is_survived(self, chosen: Session) -> None:
+        chosen.send("isready", "position startpos")
+        os.kill(chosen.uci._analyzer.pid, signal.SIGTERM)
+        chosen.send("go movetime 500")
+        chosen.finish()
+        assert chosen.lines("info depth"), "played a fallback move without searching"
 
     @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs pgrep and symlinks")
-    def test_exits_loudly_when_the_engine_cannot_come_back(self, tmp_path: Path) -> None:
-        binary = tmp_path / "remora"
-        binary.symlink_to(find_remora_binary())
+    def test_exits_loudly_when_the_engine_cannot_come_back(self, backend: str, tmp_path: Path) -> None:
+        binary = tmp_path / backend
+        binary.symlink_to(FIND_BINARY[backend]().resolve())
         proc = subprocess.Popen(
             [sys.executable, "-m", "draw_chess.uci"],
             cwd=PROJECT_ROOT,
@@ -259,7 +278,10 @@ class TestEngineCrash:
             text=True,
         )
         try:
-            proc.stdin.write(f"setoption name RemoraPath value {binary}\nisready\n")
+            proc.stdin.write(
+                f"setoption name Backend value {backend}\n"
+                f"setoption name {backend}Path value {binary}\nisready\n"
+            )
             proc.stdin.flush()
             assert proc.stdout.readline().strip() == "readyok"
             binary.unlink()

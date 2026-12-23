@@ -200,13 +200,13 @@ The Lc0 backends also need `Backend`, an absolute `ModelPath`, and optionally `L
 
 ### `scripts/draw_arena.py`: draw rate against compute
 
-Plays games in parallel from 12 balanced openings, lets opponents resign when hopeless, and reports CPU time per move. Stockfish is needed here as the sparring opponent only (`--stockfish PATH`):
+Plays games in parallel from 48 balanced openings, lets opponents resign when hopeless, and reports CPU time per move. Stockfish is needed here as the sparring opponent only (`--stockfish PATH`):
 
 ```bash
 uv run python scripts/draw_arena.py --opponents 1350,2000,2800,full:200000 --games 12
 ```
 
-`full:200000` is Stockfish at full strength with 200k nodes per move. `--option NAME=VALUE` sets any UCI option of ours.
+`full:200000` is Stockfish at full strength with 200k nodes per move. Both sides search a fixed number of nodes, so a game with the same opening and colours comes out the same: `--games` stops at 96, the number of different games. `--option NAME=VALUE` sets any UCI option of ours.
 
 ### `scripts/benchmark.py`
 
