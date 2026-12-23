@@ -11,8 +11,14 @@ from pathlib import Path
 import chess
 import pytest
 
-from draw_chess.analyzer import MATE_CP, REMORA, STOCKFISH, EngineAnalyzer, EngineUnavailable
-from draw_chess.veto import find_stockfish_binary
+from draw_chess.analyzer import (
+    MATE_CP,
+    REMORA,
+    STOCKFISH,
+    EngineAnalyzer,
+    EngineUnavailable,
+    find_stockfish_binary,
+)
 
 needs_stockfish = pytest.mark.skipif(
     find_stockfish_binary() is None, reason="Stockfish binary not installed"
@@ -135,7 +141,7 @@ def test_missing_remora_names_the_build_command(
         EngineAnalyzer(REMORA).analyse(chess.Board(), 1_000)
 
 
-def test_missing_stockfish_names_the_fetch_command(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_missing_stockfish_names_the_setup_hint(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("draw_chess.analyzer.find_stockfish_binary", lambda: None)
-    with pytest.raises(FileNotFoundError, match="--fetch-only"):
+    with pytest.raises(FileNotFoundError, match="StockfishPath"):
         EngineAnalyzer(STOCKFISH).analyse(chess.Board(), 1_000)

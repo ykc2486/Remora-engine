@@ -9,7 +9,7 @@ from pathlib import Path
 import chess
 import pytest
 
-from draw_chess.veto import find_stockfish_binary
+from draw_chess.analyzer import find_stockfish_binary
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "scripts"))

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 import threading
 from concurrent.futures import CancelledError
 from dataclasses import dataclass
@@ -12,8 +13,6 @@ from typing import Callable, Sequence
 
 import chess
 import chess.engine
-
-from draw_chess.veto import find_stockfish_binary
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +23,26 @@ _CRASHED = (chess.engine.EngineError, CancelledError)
 
 
 REMORA_BUILD_DIR = Path(__file__).resolve().parents[2] / "engine" / "build"
+
+
+def find_stockfish_binary(explicit_path: str | Path | None = None) -> Path | None:
+    """Resolve a local Stockfish binary from an explicit path, cache, or PATH."""
+    if explicit_path:
+        p = Path(explicit_path)
+        if p.is_file():
+            return p
+
+    cache_candidates = [
+        Path(".cache/tools/stockfish/extracted/stockfish/stockfish-windows-x86-64-universal.exe"),
+        Path(".cache/tools/stockfish/extracted/stockfish/stockfish-windows-x86-64-avx2.exe"),
+        Path(".cache/tools/stockfish/extracted/stockfish/stockfish-linux-x86-64-universal"),
+    ]
+    for cand in cache_candidates:
+        if cand.is_file():
+            return cand
+
+    which = shutil.which("stockfish")
+    return Path(which) if which else None
 
 
 def find_remora_binary() -> Path | None:
@@ -53,7 +72,7 @@ STOCKFISH = EngineKind(
     "Stockfish",
     lambda: find_stockfish_binary(),
     "StockfishPath",
-    "uv run python scripts/benchmark.py --fetch-only",
+    "install stockfish on PATH or set StockfishPath",
 )
 
 

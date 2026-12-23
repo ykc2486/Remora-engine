@@ -19,7 +19,7 @@ class _UCIProcess:
 
     def __init__(self) -> None:
         self.proc = subprocess.Popen(
-            ["uv", "run", "draw-chess-uci"],
+            ["uv", "run", "--no-sync", "draw-chess-uci"],
             cwd=str(PROJECT_ROOT),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -102,11 +102,11 @@ class TestUCISubprocess:
         try:
             uci.send("uci")
             uci_lines = uci.read_until(lambda ln: ln == "uciok", timeout=15.0)
-            assert any(ln.startswith("id name DrawChess") for ln in uci_lines)
+            assert any(ln.startswith("id name Remora") for ln in uci_lines)
             assert any("option name StrictDrawMode" in ln for ln in uci_lines)
-            assert any("option name DrawThreshold" in ln for ln in uci_lines)
-            assert any("option name LambdaVal" in ln for ln in uci_lines)
-            assert any("option name Threads" in ln for ln in uci_lines)
+            assert any("option name Backend" in ln for ln in uci_lines)
+            assert any("option name NodeScale" in ln for ln in uci_lines)
+            assert any("option name RemoraPath" in ln for ln in uci_lines)
             assert all(_is_valid_uci_stdout_line(ln) for ln in uci_lines)
 
             uci.send("isready")

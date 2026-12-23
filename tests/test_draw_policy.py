@@ -8,9 +8,15 @@ from typing import Sequence
 import chess
 import pytest
 
-from draw_chess.analyzer import MATE_CP, REMORA, STOCKFISH, EngineAnalyzer, Line
+from draw_chess.analyzer import (
+    MATE_CP,
+    REMORA,
+    STOCKFISH,
+    EngineAnalyzer,
+    Line,
+    find_stockfish_binary,
+)
 from draw_chess.draw_policy import CONFIGS, DrawPolicy, PolicyConfig
-from draw_chess.veto import find_stockfish_binary
 
 
 class ScriptedAnalyzer:

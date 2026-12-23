@@ -17,7 +17,7 @@ engine:
 
   # Passed via UCI `setoption` right after engine startup
   uci_options:
-    Backend: "remora"       # Our engine, 1 CPU thread. "stockfish" compares; "python"/"cpp" are Lc0.
+    Backend: "remora"       # Our C++20 NNUE engine, 1 CPU thread ("stockfish" for comparison).
     # RemoraPath: only for a binary outside engine/build/ of the checkout
     NodeScale: 100          # Percent of the node budget: raise for strength, lower for power
     StrictDrawMode: true

@@ -23,7 +23,45 @@ import chess
 import chess.engine
 import chess.pgn
 
-from benchmark import _adjudicate_terminal, resolve_draw_chess_cmd, resolve_stockfish
+from draw_chess.analyzer import find_stockfish_binary
+
+
+def resolve_draw_chess_cmd(explicit: str | None = None) -> list[str]:
+    """Return command vector to launch the Remora draw-seeking UCI engine."""
+    if explicit:
+        import shlex
+
+        return shlex.split(explicit)
+    return [sys.executable, "-m", "draw_chess.uci"]
+
+
+def resolve_stockfish(
+    explicit: Path | str | None = None,
+    _cache_dir: Path | None = None,
+    _fetch: bool = False,
+) -> Path:
+    """Resolve Stockfish binary path for arena opponents."""
+    found = find_stockfish_binary(explicit)
+    if found is None:
+        raise FileNotFoundError(
+            "Stockfish binary not found. Install stockfish on PATH or pass --stockfish."
+        )
+    return found
+
+
+def _adjudicate_terminal(board: chess.Board) -> tuple[str, str] | None:
+    """Return `(pgn_result, termination_reason)` if `board` has reached a terminal state."""
+    if board.is_checkmate():
+        return ("0-1" if board.turn == chess.WHITE else "1-0", "checkmate")
+    if board.is_stalemate():
+        return ("1/2-1/2", "stalemate")
+    if board.is_insufficient_material():
+        return ("1/2-1/2", "insufficient_material")
+    if board.is_repetition(3):
+        return ("1/2-1/2", "threefold_repetition")
+    if board.is_fifty_moves():
+        return ("1/2-1/2", "fifty_moves")
+    return None
 
 # Short, balanced lines. Two consecutive games share one, with colours swapped. At full strength both sides
 # search a fixed number of nodes, so once the lines run out the same games come again and prove nothing.

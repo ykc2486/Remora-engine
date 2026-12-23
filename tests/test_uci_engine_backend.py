@@ -15,9 +15,8 @@ from pathlib import Path
 import chess
 import pytest
 
-from draw_chess.analyzer import find_remora_binary
+from draw_chess.analyzer import find_remora_binary, find_stockfish_binary
 from draw_chess.uci import UCISession
-from draw_chess.veto import find_stockfish_binary
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 FIND_BINARY = {"stockfish": find_stockfish_binary, "remora": find_remora_binary}
@@ -75,8 +74,7 @@ def test_default_path_never_loads_a_neural_runtime() -> None:
 def test_advertises_remora_as_the_default_backend(session: Session) -> None:
     session.send("uci")
     assert session.lines("option name Backend") == [
-        "option name Backend type combo default remora "
-        "var remora var stockfish var python var cpp"
+        "option name Backend type combo default remora var remora var stockfish"
     ]
     for name in ("NodeScale", "RemoraPath", "StockfishPath"):
         assert session.lines(f"option name {name} ")
@@ -113,8 +111,7 @@ def test_default_backend_never_looks_for_stockfish(
     def forbidden(*_args: object) -> None:
         raise AssertionError("searched for Stockfish")
 
-    for module in ("analyzer", "veto"):
-        monkeypatch.setattr(f"draw_chess.{module}.find_stockfish_binary", forbidden)
+    monkeypatch.setattr("draw_chess.analyzer.find_stockfish_binary", forbidden)
     session.send("isready", "position startpos", "go movetime 500")
     session.finish()
     assert session.lines("info depth")

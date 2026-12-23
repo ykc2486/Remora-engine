@@ -3,38 +3,21 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "draw-chess"
-version = "0.1.0"
-description = "Draw-seeking chess engine: a policy layer over a small, node-budgeted Remora search"
+name = "remora-engine"
+version = "0.2.0"
+description = "Draw-seeking chess engine built on Remora, a custom C++20 NNUE chess engine"
 requires-python = ">=3.11,<3.13"
 dependencies = [
     "python-chess>=1.999",
-    "numpy>=1.26,<2.5",
-    "tqdm>=4.66",
-]
-
-[project.optional-dependencies]
-# Lc0 backends (Backend=python/cpp) only; the default Remora core needs none of this.
-nn = [
-    "onnxruntime-gpu[cuda,cudnn]>=1.18; sys_platform == 'linux'",
-    "onnxruntime-openvino==1.24.1; sys_platform == 'win32'",
-    "openvino==2025.4.1; sys_platform == 'win32'",
-    "onnxruntime>=1.18; sys_platform != 'linux' and sys_platform != 'win32'",
-]
-lczerolens = ["lczerolens"]
-maia = [
-    "maia2; python_version < '3.13'",
-    "torch; python_version < '3.13'",
 ]
 
 [project.scripts]
 draw-chess-uci = "draw_chess.uci:main"
+remora-uci = "draw_chess.uci:main"
 
 [dependency-groups]
 dev = [
     "pytest>=8.0",
-    "onnx>=1.16",
-    "protobuf>=4.25",
 ]
 
 [tool.hatch.build.targets.wheel]
