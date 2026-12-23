@@ -6,6 +6,7 @@ import os
 import signal
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import chess
@@ -65,6 +66,17 @@ def test_node_budget_limits_the_search(analyzer: EngineAnalyzer) -> None:
 def test_the_whole_budget_is_counted(analyzer: EngineAnalyzer) -> None:
     analyzer.analyse(chess.Board(), 200_000)
     assert 100_000 <= analyzer.nodes_searched <= 300_000
+
+
+def test_remora_is_told_to_welcome_trades(remora_binary: Path) -> None:
+    trade = [chess.Move.from_uci("d1d8")]
+    scores = []
+    for kind in (REMORA, replace(REMORA, options={})):
+        analyzer = EngineAnalyzer(kind)
+        board = chess.Board("3rk3/5ppp/8/8/8/8/5PPP/3RK3 w - - 0 1")
+        scores.append(analyzer.analyse(board, 20_000, root_moves=trade)[0].cp)
+        analyzer.close()
+    assert scores[0] > scores[1]
 
 
 def test_new_game_forgets_the_hash_table(analyzer: EngineAnalyzer) -> None:
