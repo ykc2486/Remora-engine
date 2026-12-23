@@ -1,5 +1,6 @@
 // UCI front end: `remora` talks UCI on stdin; `remora bench [depth]` prints a node-count signature.
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <iostream>
 #include <mutex>
@@ -129,6 +130,7 @@ class Session {
     }
 
     void set_position(std::istringstream& in) {
+        position_known_ = false;
         std::string word, fen;
         in >> word;
         std::optional<Position> pos;
@@ -144,14 +146,14 @@ class Session {
         while (in >> word) {
             const Move m = parse_move(*pos, word);
             if (!m) {
-                send("info string illegal move: " + word);
-                break;
+                return send("info string illegal move: " + word);
             }
             history.push_back(pos->key());
             pos->make_move(m);
         }
         position_ = *pos;
         searcher_.set_position(position_, std::move(history));
+        position_known_ = true;
     }
 
     void go(std::istringstream& in) {
@@ -179,10 +181,13 @@ class Session {
                 limits.root_moves.push_back(m);  // searchmoves
             }
         }
+        if (!position_known_) return send("bestmove (none)");  // rather than a move for another position
         const Color us = position_.side_to_move();
         if (clock[us] && !limits.movetime_ms) {
-            const int64_t left = *clock[us];
-            const int64_t share = left / std::clamp<int64_t>(moves_to_go, 1, 30) + increment[us] * 3 / 4;
+            constexpr int64_t YEAR = 365LL * 24 * 3600 * 1000;  // keeps nonsense from overflowing
+            const int64_t left = std::clamp<int64_t>(*clock[us], 0, YEAR);
+            const int64_t share = left / std::clamp<int64_t>(moves_to_go, 1, 30) +
+                                  std::clamp<int64_t>(increment[us], 0, YEAR) * 3 / 4;
             limits.movetime_ms = std::max<int64_t>(1, std::min(share, left * 4 / 5 - 20));
         }
         searcher_.allow_search();
@@ -226,6 +231,7 @@ class Session {
     }
 
     Position position_ = Position::startpos();
+    bool position_known_ = true;
     Searcher searcher_;
     int multipv_ = 1;
     std::thread worker_;

@@ -84,3 +84,16 @@ def test_random_walks_match_python_chess(engine: _Engine) -> None:
                     seen.add(kind)
                 board.push(move)
     assert seen == {"castling", "en passant", "promotion"}
+
+
+@pytest.mark.parametrize("bad", ["fen 8/8/8/8/8/8/8/8 w - - 0 1", "startpos moves e2e4 e2e4"])
+def test_does_not_answer_for_another_position(engine: _Engine, bad: str) -> None:
+    engine.send(f"position {bad}")
+    assert engine.readline().startswith("info string")
+    engine.send("go nodes 1000")
+    assert engine.readline() == "bestmove (none)"
+    engine.send("position startpos")
+    engine.send("go nodes 1000")
+    while not (line := engine.readline()).startswith("bestmove"):
+        pass
+    assert chess.Move.from_uci(line.split()[1]) in chess.Board().legal_moves
