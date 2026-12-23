@@ -222,25 +222,31 @@ class DrawPolicy:
         survey.sort(key=lambda ln: abs(ln.cp - cfg.target_cp))
 
         safe = [ln for ln in survey if ln.cp >= cfg.floor_cp and not _mates(board, ln.move)]
+        refuted: dict[chess.Move, Line] = {}
         for candidate in safe[: cfg.max_verifications]:
             checked = budget.search(board, cfg.verify_nodes, root_moves=[candidate.move])
             if not checked:
                 # Out of budget. Survey scores are rough, so demand a real margin.
-                rough = [ln for ln in safe if ln.cp >= cfg.ahead_cp]
+                rough = [ln for ln in safe if ln.cp >= cfg.ahead_cp and ln.move not in refuted]
                 if rough:
                     return rough[0]
                 break
             if checked[0].cp >= cfg.floor_cp:
                 return checked[0]
+            refuted[candidate.move] = checked[0]
 
         if not _mates(board, best.move):
             return best
-        dodges = [
-            ln
-            for ln in survey
-            if ln.cp >= cfg.mate_dodge_floor_cp and not _mates(board, ln.move)
-        ]
-        return max(dodges, key=lambda ln: ln.cp, default=best)
+        dodges = [refuted.get(ln.move, ln) for ln in survey if not _mates(board, ln.move)]
+        dodges = [ln for ln in dodges if ln.cp >= cfg.mate_dodge_floor_cp]
+        dodges.sort(key=lambda ln: ln.cp, reverse=True)
+        for dodge in dodges[: cfg.max_verifications]:
+            if dodge.move in refuted:
+                return dodge
+            checked = budget.search(board, cfg.verify_nodes, root_moves=[dodge.move])
+            if checked and checked[0].cp >= cfg.mate_dodge_floor_cp:
+                return checked[0]
+        return best
 
 
 def _mates(board: chess.Board, move: chess.Move) -> bool:

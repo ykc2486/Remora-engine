@@ -134,6 +134,23 @@ class TestAhead:
         decision, _ = choose({"a1a8": MATE_CP - 1}, chess.Board(self.BACK_RANK))
         assert decision.move.uci() == "a1a8"
 
+    def test_does_not_dodge_mate_into_a_refuted_move(self) -> None:
+        # The survey overrates Rb1; the focused search has just shown that it loses.
+        scores = {"a1a8": MATE_CP - 1, "a1b1": 900, "a1c1": -100}
+        decision, _ = choose(scores, chess.Board(self.BACK_RANK), focused={"a1b1": -900})
+        assert decision.move.uci() == "a1c1"
+
+    def test_mates_when_the_only_dodge_is_refuted(self) -> None:
+        scores = {"a1a8": MATE_CP - 1, "a1b1": -190}
+        decision, _ = choose(scores, chess.Board(self.BACK_RANK), focused={"a1b1": -900})
+        assert decision.move.uci() == "a1a8"
+
+    def test_out_of_budget_never_settles_for_a_refuted_move(self) -> None:
+        # 125k nodes pay for the scan, the survey and one verification, which refutes Nf3.
+        scores = {"e2e4": 400, "d2d4": 120, "g1f3": 110}
+        decision, _ = choose(scores, focused={"g1f3": -300}, max_nodes=125_000)
+        assert decision.move.uci() == "d2d4"
+
     def test_out_of_budget_settles_for_an_unverified_line_with_a_margin(self) -> None:
         # 100k nodes pay for the scan and the survey but not for any verification.
         decision, _ = choose({"e2e4": 400, "d2d4": 120, "g1f3": 30}, max_nodes=100_000)
