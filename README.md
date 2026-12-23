@@ -4,7 +4,16 @@ A **draw-seeking** (`鐵血逼和＋嚴格求和`) UCI chess engine. A small pol
 
 ## Measured Results
 
-Draw rate and CPU time per move of the Remora core have not been measured yet.
+Draws / games against Stockfish 19 (`scripts/draw_arena.py`, all games different, Ryzen AI 9 465, opponents resign when hopeless), next to the same policy on Stockfish:
+
+| Opponent | Remora (default) | CPU per move | `Backend=stockfish` | CPU per move |
+| --- | ---: | ---: | ---: | ---: |
+| Elo 1350 | 80 / 96 (16 wins) | 157 ms | 93 / 96 (3 wins) | 100 ms |
+| Elo 2800 | 92 / 96 | 159 ms | 96 / 96 | 90 ms |
+| Full strength, 200k nodes/move | 37 / 96 | 403 ms | 95 / 96 | 157 ms |
+| Full strength, 2M nodes/move | 4 / 48 | 497 ms | 44 / 48 | 251 ms |
+
+Remora holds limited-strength opponents but loses most games to full-strength Stockfish, and it needs more CPU time than Stockfish does.
 
 ---
 
@@ -17,24 +26,24 @@ Draw rate and CPU time per move of the Remora core have not been measured yet.
  draw available right now? --yes--> play it                         (0 nodes)
      | no
      v
- scan, 40k nodes
+ scan, 100k nodes
      |
-     +-- worse than -0.08 --> 120k nodes; below -0.40 --> 800k ---> best defence
+     +-- worse than 0.00 ---> 300k nodes; below -0.40 --> 800k ---> best defence
      |
-     +-- a repeated position is safe (25k check) -----------------> repeat it
+     +-- a repeated position is safe (60k check) -----------------> repeat it
      |
-     +-- balanced, up to +0.60 -----------------------------------> best move
+     +-- balanced, up to +1.00 -----------------------------------> best move
      |
-     +-- ahead --> survey all moves (60k), verify (25k each) -----> safe move nearest +0.25
+     +-- ahead --> survey all moves (150k), verify (60k each) ----> safe move nearest +0.60
 ```
 
-- **Compute follows danger.** Most moves cost one 40k-node search. The large budget is spent only in positions that could be lost.
+- **Compute follows danger.** Most moves cost one 100k-node search. The large budget is spent only in positions that could be lost.
 - **No steering while balanced.** Playing second-best moves to look drawish loses to strong opponents, so steering starts only once there is an advantage to give back.
 - **Being too far ahead is a failure too.** Opponents resign, so the bot returns material early, and it dodges checkmate unless every other move is below -3.00.
 - **Pondering is idle.** `go ponder` waits for `ponderhit` without searching.
 - **Only draws that already happened count as terminal** (stalemate, insufficient material, threefold, 50 moves), never merely claimable ones.
 
-The policy is in `src/draw_chess/draw_policy.py`; every threshold and node budget is a field of `PolicyConfig`.
+The policy is in `src/draw_chess/draw_policy.py`; every threshold and node budget is a field of `PolicyConfig`. The diagram shows Remora's values; Stockfish has its own set in `CONFIGS`.
 
 The original Lc0 searches remain available as `Backend=python` and `Backend=cpp` (sections 2, 3 and 8). They need the `nn` extra.
 
